@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HeadlessAIReviewResult",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["blocking", "summary", "findings"],
+  "properties": {
+    "blocking": {
+      "type": "boolean",
+      "description": "True if any high-severity security, correctness, or policy issue must block merge."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Concise 1-3 sentence summary of the review."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "file", "message"],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": ["blocking", "warning", "suggestion"]
+          },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}

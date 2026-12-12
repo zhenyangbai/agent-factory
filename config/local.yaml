@@ -1,0 +1,26 @@
+# Local development configuration for ADK (`adk web` / `adk run`)
+# Strictly isolated to zy-af-factory-dev and the sandbox SSM repository.
+environment: dev
+gcp:
+  project_id: zy-af-factory-dev
+  location: us-central1
+  impersonate_service_account: factory-dev-coder@zy-af-factory-dev.iam.gserviceaccount.com
+
+ssm:
+  project_id: zy-af-source-ci
+  region: us-central1
+  instance: agent-factory-ssm
+  repository: sandbox
+  api_host: agent-factory-ssm-318718856826-api.us-central1.sourcemanager.dev
+  git_https: https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/sandbox.git
+
+models:
+  planner: gemini-4-carbon
+  coder: gemini-4-neon
+  tester: gemini-4-hydrogen
+
+guardrails:
+  allowed_branch_prefix: "agent/"
+  protected_branches: ["main"]
+  max_self_heal_retries: 3
+  max_runtime_seconds: 900

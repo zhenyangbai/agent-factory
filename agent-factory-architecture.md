@@ -94,6 +94,26 @@ flowchart LR
 
 ---
 
+### Live Google Cloud Environment (`zhenyangbai.altostrat.com`)
+
+- **Organization**: `organizations/807229636956` (`zhenyangbai.altostrat.com`)
+- **Folder**: `agent-factory` (`folders/341199375947`)
+- **Secure Source Manager (`zy-af-source-ci`, `us-central1`)**:
+  - Instance: `agent-factory-ssm` — [Web UI](https://agent-factory-ssm-318718856826.us-central1.sourcemanager.dev)
+  - `app`: `https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/app.git` *(protected `main`: PR + 1 review & approval + resolved comments + linear history; only human admins hold `repoPullRequestApprover`)*
+  - `agent-factory`: `https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/agent-factory.git` *(mirrored fast-forward from GitHub `main`; linear history enforced in SSM)*
+  - `sandbox`: `https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/sandbox.git` *(protected `main`: PR + 1 approval + linear history)*
+
+| Logical Zone | Live GCP Project ID | Project Number |
+| --- | --- | --- |
+| `factory-prod` | `zy-af-factory-prod` | `73939199114` |
+| `factory-dev` | `zy-af-factory-dev` | `941930897449` |
+| `source-ci` | `zy-af-source-ci` | `318718856826` |
+| `app-staging` | `zy-af-app-staging` | `900265743802` |
+| `app-prod` | `zy-af-app-prod` | `824301246574` |
+
+---
+
 ## The Path a Requirement Takes
 
 ### Plan
@@ -120,7 +140,7 @@ Merging to `main` builds and signs a container image in Cloud Build. **Binary Au
 Engineers run **Antigravity 2.0** on their laptops connected over SSH through an IAP tunnel to a **Cloud Workstation** where all source code, credentials, and agent executions remain inside the GCP perimeter. On the workstation, developers:
 - Run the exact same `make` targets as CI
 - Use Antigravity's built-in **Orchestrator** (`gemini-pro-orchestrator`, pairing Carbon High planning with Hydrogen High execution) to mirror the factory's multi-model split
-- Test factory changes locally with `adk web` against a personal sandbox repo impersonating `factory-dev-coder@factory-dev.iam.gserviceaccount.com` (strictly isolated in `factory-dev` by project and VPC Service Controls, with Cloud Audit Logs preserving the engineer's identity in the delegation chain)
+- Test factory changes locally with `adk web` against the `sandbox` repo impersonating `factory-dev-coder@zy-af-factory-dev.iam.gserviceaccount.com` (strictly isolated in `zy-af-factory-dev` by project and VPC Service Controls, with Cloud Audit Logs preserving the engineer's identity in the delegation chain)
 - Push feature branches that go through the same PR checks as agent work
 
 ### Factory
@@ -144,18 +164,18 @@ Changes to the agents themselves ship through their own `agent-factory` reposito
 
 ## Security, Identity & Trust Boundaries
 
-| Principal / Component | Project | SSM Access | GCP / Tool Scope | Key Guardrail |
-| --- | --- | --- | --- | --- |
-| **BRD → Issues Converter** | `factory-prod` | Create/update issues | Read-only Drive/Docs API (approved docs) | Verifies native Google Docs approval; idempotent by `REQ-NNN` |
-| **Dispatcher** | `factory-prod` | Read issues/comments; update labels | Invoke Agent Engine; lease store RW | Enforces maintainer allowlist on `/agent`; atomic lease prevents duplicate runs |
-| **Carbon (Planner)** | `factory-prod` | Read repo/issues; comment | Vertex AI (`gemini-4-carbon`) | Read-only code access; cannot push branches or open PRs |
-| **Neon (Coder)** | `factory-prod` | Push `agent/*` branches; open PRs | Vertex AI (`gemini-4-neon`) | Cannot push to `main`, approve PRs, or modify branch protection |
-| **Hydrogen (Tester)** | `factory-prod` | Read PRs; post test status/comments | Vertex AI (`gemini-4-hydrogen`); reach preview URL | Cannot push code; capped retries and runtime budget |
-| **Factory Status Agent** | `factory-prod` | Read-only via SSM MCP | Read-only metrics/lease status | Strictly read-only MCP token |
-| **CodeMender** | `factory-prod` | Push `security/*` branches; open PRs | Read SCC / Artifact Analysis findings | Subject to `CODEOWNERS` review and full CI suite |
-| **Cloud Build AI Reviewer** | `app-staging` / CI | Read PR diff; post check status | Vertex AI via ADC (`AGY_ADC_AUTH=true`) | Loads `AGENTS.md`, schema, hooks, and `Makefile` from `origin/main`; read-only git allowlist |
-| **Verification Agent** | `app-staging` | None | Read-only Cloud Monitoring, Logging, Cloud Deploy | Cannot approve or promote; fails closed on timeout/error |
-| **`factory-dev-coder` SA** | `factory-dev` | Personal sandbox repo only | Dev Vertex AI quota | Isolated by project & VPC-SC from `factory-prod` / `app-prod`; impersonation audited |
+| Principal / Component | Live Service Account | Project | SSM Access | GCP / Tool Scope | Key Guardrail |
+| --- | --- | --- | --- | --- | --- |
+| **BRD → Issues Converter** | `brd-converter@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `logging.logWriter`; read-only Drive/Docs API | Verifies native Google Docs approval; idempotent by `REQ-NNN` |
+| **Dispatcher** | `dispatcher@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `datastore.user`, `aiplatform.user`, `logging.logWriter` | Enforces maintainer allowlist on `/agent`; atomic lease prevents duplicate runs |
+| **Carbon (Planner)** | `agent-planner@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `aiplatform.user` (`gemini-4-carbon`), `logging.logWriter` | Read-only code access; cannot push branches or open PRs |
+| **Neon (Coder)** | `agent-coder@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `aiplatform.user` (`gemini-4-neon`), `logging.logWriter` | Cannot push to `main`, approve PRs, or modify branch protection |
+| **Hydrogen (Tester)** | `agent-tester@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `aiplatform.user` (`gemini-4-hydrogen`); `run.invoker` (`zy-af-app-staging`) | Cannot push code; capped retries and runtime budget |
+| **Factory Status Agent** | `factory-status-agent@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `datastore.viewer`, `monitoring.viewer`, `logging.viewer` | Strictly read-only MCP token |
+| **CodeMender** | `codemender@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `containeranalysis.occurrences.viewer` (`zy-af-source-ci`), `aiplatform.user` | Subject to `CODEOWNERS` review and full CI suite |
+| **Cloud Build AI Reviewer** | `ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com` | `zy-af-source-ci` | `app`, `agent-factory`, `sandbox`: `repoReader` | `artifactregistry.writer`, `run.developer` & `aiplatform.user` (`zy-af-app-staging`) | Loads `AGENTS.md`, schema, hooks, and `Makefile` from `origin/main`; read-only git allowlist |
+| **Verification Agent** | `verification-agent@zy-af-app-staging.iam.gserviceaccount.com` | `zy-af-app-staging` | None | `monitoring.viewer`, `logging.viewer`, `cloudtrace.user`, `clouddeploy.viewer`, `aiplatform.user` | Cannot approve or promote; zero roles in `zy-af-app-prod`; fails closed on timeout/error |
+| **`factory-dev-coder` SA** | `factory-dev-coder@zy-af-factory-dev.iam.gserviceaccount.com` | `zy-af-factory-dev` | `sandbox`: `repoWriter`; `agent-factory`: `repoReader` | `aiplatform.user`, `logging.logWriter`, `run.invoker` (`zy-af-factory-dev`) | No access to `app` or `zy-af-app-prod`; impersonation audited via `serviceAccountTokenCreator` |
 
 ---
 
@@ -168,7 +188,7 @@ Slash commands work in both Antigravity 2.0 and `agy` CLI unless marked `(CLI)`.
 | Command / Setup | Purpose |
 | --- | --- |
 | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | Install `agy` CLI (`~/.local/bin/agy`) |
-| `gcloud auth application-default login --impersonate-service-account=factory-dev-coder@factory-dev.iam.gserviceaccount.com` | Authenticate ADC as the isolated dev agent service account (`roles/iam.serviceAccountTokenCreator` required) |
+| `gcloud auth application-default login --impersonate-service-account=factory-dev-coder@zy-af-factory-dev.iam.gserviceaccount.com` | Authenticate ADC as the isolated dev agent service account (`roles/iam.serviceAccountTokenCreator` required) |
 | `export AGY_ADC_AUTH=true` | Required for `agy` CLI to authenticate via ADC (for Antigravity App, set `"userSettings": {"enableAdc": true}` in `~/.gemini/config/config.json`) |
 | `agy plugin import gemini` | Migrate existing Gemini CLI extensions and MCP config |
 | `agy mcp list` | Verify the SSM MCP server is active (`~/.gemini/config/mcp_config.json` or workspace plugin) |
