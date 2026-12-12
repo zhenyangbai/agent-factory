@@ -41,7 +41,7 @@ See [`agent-factory-architecture.md`](./agent-factory-architecture.md) for the f
 
 ### GitHub → Secure Source Manager Sync
 
-Commits pushed to `main` on GitHub automatically fast-forward mirror to **Secure Source Manager** (`agent-factory-ssm` in `zy-af-source-ci`) via GitHub Actions and keyless **Workload Identity Federation** (`.github/workflows/mirror-to-ssm.yml`) — the same GitOps showcase pattern used in [`zhenyangbai/shuden-stories`](https://github.com/zhenyangbai/shuden-stories).
+Commits pushed to `main` on GitHub automatically fast-forward mirror to **Secure Source Manager** (`agent-factory-ssm` in `zy-af-source-ci`) via GitHub Actions and keyless **Workload Identity Federation** (`.github/workflows/mirror-to-ssm.yml`).
 
 ---
 
