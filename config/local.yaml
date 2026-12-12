@@ -11,7 +11,7 @@ ssm:
   region: us-central1
   instance: agent-factory-ssm
   repository: sandbox
-  api_host: agent-factory-ssm-318718856826-api.us-central1.sourcemanager.dev
+  api_host: securesourcemanager.googleapis.com
   git_https: https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/sandbox.git
 
 models:

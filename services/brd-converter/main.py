@@ -17,10 +17,7 @@ app = FastAPI(title="Agent Factory BRD Converter", version="0.1.0")
 SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_REPO = os.getenv("SSM_REPO", "app")
-SSM_API_HOST = os.getenv(
-    "SSM_API_HOST",
-    "agent-factory-ssm-318718856826-api.us-central1.sourcemanager.dev",
-)
+SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
 REQ_HEADER_RE = re.compile(r"^##\s+(REQ-\d{3,})\s*[:\-]\s*(.+)$", re.MULTILINE)
 
 

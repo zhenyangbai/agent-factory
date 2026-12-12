@@ -16,10 +16,7 @@ app = FastAPI(title="Agent Factory SSM MCP Server", version="0.1.0")
 
 SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
-SSM_API_HOST = os.getenv(
-    "SSM_API_HOST",
-    "agent-factory-ssm-318718856826-api.us-central1.sourcemanager.dev",
-)
+SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
 ALLOWED_REPOS = {
     r.strip() for r in os.getenv("ALLOWED_REPOS", "app,agent-factory,sandbox").split(",") if r.strip()
 }
