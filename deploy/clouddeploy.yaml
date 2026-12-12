@@ -1,0 +1,53 @@
+# Cloud Deploy delivery pipeline: app-staging (canary + verify) -> app-prod (manual approval + canary)
+# Applied in project zy-af-app-staging, region us-central1.
+apiVersion: deploy.cloud.google.com/v1
+kind: DeliveryPipeline
+metadata:
+  name: app-release-pipeline
+description: Agent Factory release pipeline from staging canary to human-approved production canary
+serialPipeline:
+  stages:
+    - targetId: app-staging
+      profiles: [staging]
+      strategy:
+        canary:
+          runtimeConfig:
+            cloudRun:
+              automaticTrafficControl: true
+          canaryDeployment:
+            percentages: [25]
+            verify: true
+    - targetId: app-prod
+      profiles: [prod]
+      strategy:
+        canary:
+          runtimeConfig:
+            cloudRun:
+              automaticTrafficControl: true
+          canaryDeployment:
+            percentages: [10, 50]
+            verify: false
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: Target
+metadata:
+  name: app-staging
+description: Staging Cloud Run target in zy-af-app-staging
+requireApproval: false
+run:
+  location: projects/zy-af-app-staging/locations/us-central1
+executionConfigs:
+  - usages: [RENDER, DEPLOY, VERIFY]
+    serviceAccount: clouddeploy-staging-exec@zy-af-app-staging.iam.gserviceaccount.com
+---
+apiVersion: deploy.cloud.google.com/v1
+kind: Target
+metadata:
+  name: app-prod
+description: Production Cloud Run target in zy-af-app-prod (Human Gate 4 required)
+requireApproval: true
+run:
+  location: projects/zy-af-app-prod/locations/us-central1
+executionConfigs:
+  - usages: [RENDER, DEPLOY]
+    serviceAccount: clouddeploy-prod-exec@zy-af-app-prod.iam.gserviceaccount.com

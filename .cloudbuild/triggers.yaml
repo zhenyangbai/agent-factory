@@ -1,0 +1,25 @@
+# Native Secure Source Manager -> Cloud Build trigger definitions.
+# Evaluated from the repository default branch (main).
+triggers:
+  - name: factory-pr-verify
+    project: zy-af-source-ci
+    configFilePath: .cloudbuild/pr-verify.yaml
+    eventType: pull_request
+    includedGitRefs:
+      - ^main$
+    serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
+    substitutions:
+      _QUOTA_PROJECT: zy-af-app-staging
+      _REVIEW_MODEL: gemini-4-neon
+
+  - name: factory-main-release
+    project: zy-af-source-ci
+    configFilePath: .cloudbuild/release-main.yaml
+    eventType: push
+    includedGitRefs:
+      - ^main$
+    serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
+    substitutions:
+      _ARTIFACT_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/factory-images
+      _KMS_KEY_VERSION: projects/zy-af-source-ci/locations/us-central1/keyRings/binauthz-ring/cryptoKeys/build-attestor-key/cryptoKeyVersions/1
+      _ATTESTOR: projects/zy-af-source-ci/attestors/build-attestor

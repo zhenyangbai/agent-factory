@@ -1,0 +1,63 @@
+# Template Cloud Build release pipeline for the `app` repository (open via PR to `app/main`).
+# Builds signed image -> creates KMS Binary Authorization attestation -> triggers Cloud Deploy
+# release on `app-release-pipeline` (staging canary -> Human Gate 4 -> prod canary).
+options:
+  logging: CLOUD_LOGGING_ONLY
+  pool:
+    name: projects/zy-af-source-ci/locations/us-central1/workerPools/agent-factory-pool
+
+substitutions:
+  _ARTIFACT_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/app-images
+  _KMS_KEY_VERSION: projects/zy-af-source-ci/locations/us-central1/keyRings/binauthz-ring/cryptoKeys/build-attestor-key/cryptoKeyVersions/1
+  _ATTESTOR: projects/zy-af-source-ci/attestors/build-attestor
+  _DEPLOY_PROJECT: zy-af-app-staging
+  _DEPLOY_REGION: us-central1
+  _DEPLOY_PIPELINE: app-release-pipeline
+
+steps:
+  - id: build-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_ARTIFACT_REPO}/app:${SHORT_SHA}
+      - .
+
+  - id: push-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_ARTIFACT_REPO}/app:${SHORT_SHA}
+
+  - id: attest-image
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        DIGEST=$(gcloud artifacts docker images describe "${_ARTIFACT_REPO}/app:${SHORT_SHA}" \
+          --project=zy-af-source-ci --format='value(image_summary.digest)')
+        IMAGE_DIGEST="${_ARTIFACT_REPO}/app@${DIGEST}"
+        echo "$IMAGE_DIGEST" > /workspace/image_digest.txt
+        gcloud beta container binauthz attestations sign-and-create \
+          --project=zy-af-source-ci \
+          --artifact-url="$IMAGE_DIGEST" \
+          --attestor="${_ATTESTOR}" \
+          --keyversion="${_KMS_KEY_VERSION}"
+
+  - id: create-cloud-deploy-release
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        IMAGE_DIGEST=$(cat /workspace/image_digest.txt)
+        gcloud deploy releases create "rel-${SHORT_SHA}" \
+          --project="${_DEPLOY_PROJECT}" \
+          --region="${_DEPLOY_REGION}" \
+          --delivery-pipeline="${_DEPLOY_PIPELINE}" \
+          --images="app=${IMAGE_DIGEST}"

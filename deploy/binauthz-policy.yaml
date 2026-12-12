@@ -1,0 +1,9 @@
+# Binary Authorization admission policy applied to zy-af-app-staging and zy-af-app-prod.
+# Requires every deployed container image to carry a valid attestation signed by
+# projects/zy-af-source-ci/attestors/build-attestor (Cloud KMS ECDSA P256 key).
+globalPolicyEvaluationMode: ENABLE
+defaultAdmissionRule:
+  evaluationMode: REQUIRE_ATTESTATION
+  enforcementMode: ENFORCED_BLOCK_AND_AUDIT_LOG
+  requireAttestationsBy:
+    - projects/zy-af-source-ci/attestors/build-attestor

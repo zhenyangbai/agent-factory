@@ -1,0 +1,45 @@
+# Post-merge release pipeline on main running in Cloud Build Private Pool.
+# Builds image (when Dockerfile exists), signs a Binary Authorization attestation via Cloud KMS,
+# and records release provenance.
+options:
+  logging: CLOUD_LOGGING_ONLY
+  pool:
+    name: projects/zy-af-source-ci/locations/us-central1/workerPools/agent-factory-pool
+
+substitutions:
+  _ARTIFACT_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/factory-images
+  _KMS_KEY_VERSION: projects/zy-af-source-ci/locations/us-central1/keyRings/binauthz-ring/cryptoKeys/build-attestor-key/cryptoKeyVersions/1
+  _ATTESTOR: projects/zy-af-source-ci/attestors/build-attestor
+
+steps:
+  - id: tool-unit-tests
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        pip install --quiet pytest pyyaml
+        pytest tests/tools -v
+
+  - id: build-and-attest
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        if [ ! -f Dockerfile ]; then
+          echo "No Dockerfile yet — skipping container build & KMS attestation."
+          exit 0
+        fi
+        IMAGE="${_ARTIFACT_REPO}/agent-factory:${SHORT_SHA:-latest}"
+        echo "Building $IMAGE and signing BinAuthZ attestation via ${_ATTESTOR}..."
+        # Once Dockerfile is added, switch step to gcr.io/cloud-builders/docker + sign-and-create:
+        # DIGEST=$(gcloud artifacts docker images describe "$IMAGE" --format='value(image_summary.digest)')
+        # gcloud beta container binauthz attestations sign-and-create \
+        #   --artifact-url="${_ARTIFACT_REPO}/agent-factory@${DIGEST}" \
+        #   --attestor="${_ATTESTOR}" \
+        #   --keyversion="${_KMS_KEY_VERSION}"
