@@ -1,0 +1,37 @@
+name: Mirror main to Secure Source Manager
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SSM_MIRROR_SA }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email
+
+      - name: Push main to Secure Source Manager (fast-forward only)
+        env:
+          SSM_TOKEN: ${{ steps.auth.outputs.access_token }}
+          SSM_URL: https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/agent-factory.git
+        run: |
+          git -c credential.helper='!f() { echo "username=oauth2"; echo "password=${SSM_TOKEN}"; }; f' \
+            push "$SSM_URL" HEAD:refs/heads/main
