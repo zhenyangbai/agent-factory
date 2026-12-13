@@ -103,6 +103,13 @@ flowchart LR
   - `app`: `https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/app.git` *(protected `main`: PR + 1 review & approval + resolved comments + linear history; only human admins hold `repoPullRequestApprover`)*
   - `agent-factory`: `https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/agent-factory.git` *(mirrored fast-forward from GitHub `main`; linear history enforced in SSM)*
   - `sandbox`: `https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/sandbox.git` *(protected `main`: PR + 1 approval + linear history)*
+- **Vertex AI Agent Engine (`us-central1`, Gemini 4 models on `global`)**:
+  - Prod runtime (`zy-af-factory-prod`, SA `agent-coder`): `projects/73939199114/locations/us-central1/reasoningEngines/3185180457184526336`
+  - Dev runtime (`zy-af-factory-dev`, SA `factory-dev-coder`): `projects/941930897449/locations/us-central1/reasoningEngines/1312808912105242624`
+- **Factory Cloud Run Services (`zy-af-factory-prod`, `us-central1`, `--no-allow-unauthenticated`)**:
+  - `dispatcher`: `https://dispatcher-2og4mixpkq-uc.a.run.app` (wired to prod Agent Engine + Firestore `agent_leases` + Cloud Scheduler `dispatcher-poll-5m`)
+  - `brd-converter`: `https://brd-converter-2og4mixpkq-uc.a.run.app`
+  - `ssm-mcp`: `https://ssm-mcp-2og4mixpkq-uc.a.run.app`
 
 | Logical Zone | Live GCP Project ID | Project Number |
 | --- | --- | --- |

@@ -1,12 +1,20 @@
-"""Pure-Python SSM guardrail & tool helpers (deterministic, testable without model calls)."""
+"""Secure Source Manager tools & deterministic guardrails for the ADK Agent Factory."""
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlparse
 
 BRANCH_PATTERN = re.compile(r"^agent/[a-z0-9][a-z0-9._-]{1,62}$")
 ISSUE_LINK_PATTERN = re.compile(r"\bFixes:\s*#(\d+)\b", re.IGNORECASE)
+
+SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
+SSM_REGION = os.getenv("SSM_REGION", "us-central1")
+SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
+ALLOWED_REPOS = {"app", "agent-factory", "sandbox"}
 
 
 @dataclass(frozen=True)
@@ -50,3 +58,110 @@ def authorize_dispatch(
     if "agent-in-progress" in labels or "agent-blocked" in labels:
         return LeaseDecision(False, "issue already in progress or blocked")
     return LeaseDecision(True, "lease granted")
+
+
+def _adc_headers() -> dict[str, str]:
+    import google.auth
+    import google.auth.transport.requests
+
+    creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    creds.refresh(google.auth.transport.requests.Request())
+    return {"Authorization": f"Bearer {creds.token}"}
+
+
+def list_ssm_issues(repository: str = "app") -> dict[str, Any]:
+    """Read-only list of open and closed issues in an allowed SSM repository.
+
+    Args:
+        repository: Target SSM repository name ('app', 'sandbox', or 'agent-factory').
+    """
+    if repository not in ALLOWED_REPOS:
+        return {"error": f"Repository '{repository}' is not allowed."}
+    import requests
+
+    url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/issues"
+    )
+    resp = requests.get(url, headers=_adc_headers(), timeout=15)
+    if resp.status_code >= 300:
+        return {"status_code": resp.status_code, "error": resp.text[:400]}
+    return resp.json()
+
+
+def get_ssm_issue(issue_number: int, repository: str = "app") -> dict[str, Any]:
+    """Fetch full details for a single Secure Source Manager issue by number.
+
+    Args:
+        issue_number: Numeric SSM issue ID (e.g. 1).
+        repository: Target SSM repository name ('app', 'sandbox', or 'agent-factory').
+    """
+    if repository not in ALLOWED_REPOS:
+        return {"error": f"Repository '{repository}' is not allowed."}
+    import requests
+
+    url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/issues/{issue_number}"
+    )
+    resp = requests.get(url, headers=_adc_headers(), timeout=15)
+    if resp.status_code >= 300:
+        return {"status_code": resp.status_code, "error": resp.text[:400]}
+    return resp.json()
+
+
+def list_ssm_pull_requests(repository: str = "app") -> dict[str, Any]:
+    """Read-only list of pull requests in an allowed SSM repository.
+
+    Args:
+        repository: Target SSM repository name ('app', 'sandbox', or 'agent-factory').
+    """
+    if repository not in ALLOWED_REPOS:
+        return {"error": f"Repository '{repository}' is not allowed."}
+    import requests
+
+    url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/pullRequests"
+    )
+    resp = requests.get(url, headers=_adc_headers(), timeout=15)
+    if resp.status_code >= 300:
+        return {"status_code": resp.status_code, "error": resp.text[:400]}
+    return resp.json()
+
+
+def check_staging_readiness(
+    staging_url: str = "https://agent-factory-app-62gaye26jq-uc.a.run.app",
+) -> dict[str, Any]:
+    """Verify the Cloud Run staging or preview `/readyz` endpoint using OIDC identity auth.
+
+    Args:
+        staging_url: Base HTTPS URL of the Cloud Run preview or staging service.
+    """
+    base = (staging_url or "").strip().rstrip("/")
+    parsed = urlparse(base)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or not parsed.hostname.endswith(".run.app")
+        or parsed.username
+        or parsed.password
+        or parsed.path not in {"", "/"}
+    ):
+        return {"error": "staging_url must be a valid https://*.run.app base URL"}
+    import google.auth.transport.requests
+    import google.oauth2.id_token
+    import requests
+
+    auth_req = google.auth.transport.requests.Request()
+    id_token = google.oauth2.id_token.fetch_id_token(auth_req, base)
+    resp = requests.get(
+        f"{base}/readyz",
+        headers={"Authorization": f"Bearer {id_token}"},
+        timeout=15,
+    )
+    return {
+        "url": f"{base}/readyz",
+        "status_code": resp.status_code,
+        "body": resp.text[:400],
+    }

@@ -1,0 +1,9 @@
+{
+  "python_version": "3.12",
+  "env_vars": {
+    "SSM_PROJECT": "zy-af-source-ci",
+    "SSM_REGION": "us-central1",
+    "SSM_API_HOST": "securesourcemanager.googleapis.com",
+    "VERTEX_MODEL_LOCATION": "global"
+  }
+}

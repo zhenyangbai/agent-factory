@@ -1,6 +1,10 @@
 from agents.factory.tools import (
     authorize_dispatch,
+    check_staging_readiness,
     extract_linked_issues,
+    get_ssm_issue,
+    list_ssm_issues,
+    list_ssm_pull_requests,
     validate_agent_branch,
 )
 
@@ -56,3 +60,16 @@ def test_authorize_dispatch_enforces_allowlist_and_lease():
         allowed_maintainers=maintainers,
     )
     assert missing_label.allowed is False
+
+
+def test_ssm_tools_reject_disallowed_repositories():
+    assert "not allowed" in list_ssm_issues("evil-repo")["error"]
+    assert "not allowed" in get_ssm_issue(1, "evil-repo")["error"]
+    assert "not allowed" in list_ssm_pull_requests("../etc")["error"]
+
+
+def test_check_staging_readiness_rejects_non_cloud_run_urls():
+    assert "error" in check_staging_readiness("http://agent-factory-app.run.app")
+    assert "error" in check_staging_readiness("https://example.com")
+    assert "error" in check_staging_readiness("https://user@evil.run.app")
+    assert "error" in check_staging_readiness("https://agent-factory-app.run.app/admin")

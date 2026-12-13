@@ -1,20 +1,30 @@
-"""Agent Factory Dispatcher (Cloud Run): 5m poll + /agent webhook with Firestore atomic leases."""
+"""Agent Factory Dispatcher (Cloud Run): 5m poll + /agent webhook with Firestore atomic leases and Vertex AI Agent Engine invocation."""
 
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import uuid
 from typing import Any
 
+import google.auth
+import google.auth.transport.requests
+import requests
 from fastapi import FastAPI, HTTPException
 from google.cloud import firestore
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Agent Factory Dispatcher", version="0.1.0")
+app = FastAPI(title="Agent Factory Dispatcher", version="0.3.0")
 
 PROJECT_ID = os.getenv("GCP_PROJECT", "zy-af-factory-prod")
 LEASE_TTL_SECONDS = int(os.getenv("LEASE_TTL_SECONDS", "1800"))
+AGENT_ENGINE_RESOURCE = os.getenv("AGENT_ENGINE_RESOURCE", "").strip()
+AGENT_ENGINE_LOCATION = os.getenv("AGENT_ENGINE_LOCATION", "us-central1").strip()
+SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
+SSM_REGION = os.getenv("SSM_REGION", "us-central1")
+SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
+ALLOWED_REPOS = {"app", "agent-factory", "sandbox"}
 ALLOWED_MAINTAINERS = {
     e.strip().lower()
     for e in os.getenv("ALLOWED_MAINTAINERS", "admin@zhenyangbai.altostrat.com").split(",")
@@ -31,12 +41,19 @@ def get_db() -> firestore.Client:
     return _db
 
 
+def _adc_headers() -> dict[str, str]:
+    creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    creds.refresh(google.auth.transport.requests.Request())
+    return {"Authorization": f"Bearer {creds.token}"}
+
+
 class DispatchRequest(BaseModel):
     repository: str = Field(default="app", min_length=1)
     issue_number: int = Field(..., ge=1)
     actor: str = Field(..., min_length=3)
     labels: list[str] = Field(default_factory=list)
     trigger: str = Field(default="webhook", pattern="^(poll|webhook)$")
+    prompt: str | None = Field(default=None)
 
 
 @firestore.transactional
@@ -64,35 +81,166 @@ def _acquire_lease_tx(
             "status": "IN_PROGRESS",
             "acquired_at": now,
             "expires_at": expires_at,
+            "agent_engine_resource": AGENT_ENGINE_RESOURCE or None,
         },
     )
     return True, run_id
 
 
-@app.get("/healthz")
-def healthz() -> dict[str, Any]:
+def _parse_agent_engine_events(raw_lines: list[str]) -> dict[str, Any]:
+    agents_invoked: list[str] = []
+    tools_invoked: list[str] = []
+    text_chunks: list[str] = []
+
+    for line in raw_lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("data:"):
+            stripped = stripped[5:].strip()
+        if not stripped or stripped == "[DONE]":
+            continue
+        try:
+            event = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        author = event.get("author")
+        if author and author not in agents_invoked:
+            agents_invoked.append(author)
+        content = event.get("content") or {}
+        for part in content.get("parts") or []:
+            if isinstance(part, dict):
+                if part.get("text"):
+                    text_chunks.append(part["text"])
+                fc = part.get("function_call") or part.get("functionCall")
+                if isinstance(fc, dict) and fc.get("name"):
+                    name = fc["name"]
+                    if name not in tools_invoked:
+                        tools_invoked.append(name)
+
+    final_text = "\n\n".join(text_chunks[-3:]) if text_chunks else ""
+    return {
+        "agents_invoked": agents_invoked,
+        "tools_invoked": tools_invoked,
+        "summary": final_text[:3000],
+    }
+
+
+def _invoke_agent_engine(
+    run_id: str,
+    repository: str,
+    issue_number: int,
+    actor: str,
+    prompt_override: str | None = None,
+) -> dict[str, Any]:
+    if not AGENT_ENGINE_RESOURCE:
+        return {"status": "SKIPPED", "reason": "AGENT_ENGINE_RESOURCE not configured"}
+
+    message = prompt_override or (
+        f"Run ID {run_id}: Execute the Agent Factory workflow for Secure Source Manager "
+        f"repository '{repository}' issue #{issue_number} (dispatched by {actor}). "
+        "1) Read the issue with `get_ssm_issue`, draft a concise plan and `agent/<issue>-<slug>` branch name; "
+        "2) Validate the branch name with `validate_agent_branch` and PR link format `Fixes: #<issue>` with `extract_linked_issues`; "
+        "3) Verify the staging Cloud Run service with `check_staging_readiness` and report pass/fail evidence. "
+        "Do not merge to `main` or promote to production."
+    )
+
+    url = (
+        f"https://{AGENT_ENGINE_LOCATION}-aiplatform.googleapis.com/v1/"
+        f"{AGENT_ENGINE_RESOURCE}:streamQuery?alt=sse"
+    )
+    payload = {
+        "class_method": "async_stream_query",
+        "input": {
+            "user_id": actor,
+            "message": message,
+        },
+    }
+    resp = requests.post(
+        url,
+        headers={**_adc_headers(), "Content-Type": "application/json"},
+        json=payload,
+        timeout=240,
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(f"Agent Engine HTTP {resp.status_code}: {resp.text[:500]}")
+
+    parsed = _parse_agent_engine_events(resp.text.splitlines())
+    return {
+        "status": "COMPLETED",
+        "agent_engine_resource": AGENT_ENGINE_RESOURCE,
+        **parsed,
+    }
+
+
+def _status_payload() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "dispatcher",
         "project": PROJECT_ID,
         "maintainers_count": len(ALLOWED_MAINTAINERS),
         "lease_ttl_seconds": LEASE_TTL_SECONDS,
+        "agent_engine_configured": bool(AGENT_ENGINE_RESOURCE),
+        "agent_engine_resource": AGENT_ENGINE_RESOURCE or None,
     }
 
 
+@app.get("/healthz")
+def healthz() -> dict[str, Any]:
+    return _status_payload()
+
+
+@app.get("/readyz")
+def readyz() -> dict[str, Any]:
+    return _status_payload()
+
+
 @app.post("/poll")
-def poll_ready_issues() -> dict[str, Any]:
-    """Invoked every 5 minutes by Cloud Scheduler to sweep `agent-ready` issues."""
+def poll_ready_issues(repository: str = "app") -> dict[str, Any]:
+    """Invoked every 5 minutes by Cloud Scheduler to sweep open SSM issues."""
+    if repository not in ALLOWED_REPOS:
+        raise HTTPException(status_code=400, detail=f"Repository '{repository}' is not allowed")
+
+    url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/issues"
+    )
+    open_issues: list[dict[str, Any]] = []
+    ssm_error: str | None = None
+    try:
+        resp = requests.get(url, headers=_adc_headers(), timeout=15)
+        if resp.status_code < 300:
+            for item in resp.json().get("issues", []):
+                if item.get("state") == "OPEN":
+                    open_issues.append(
+                        {
+                            "name": item.get("name"),
+                            "title": item.get("title"),
+                        }
+                    )
+        else:
+            ssm_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+    except Exception as exc:
+        ssm_error = str(exc)
+
     return {
         "status": "ok",
         "trigger": "poll",
+        "repository": repository,
+        "open_issues_count": len(open_issues),
+        "open_issues": open_issues,
+        "ssm_error": ssm_error,
+        "agent_engine_configured": bool(AGENT_ENGINE_RESOURCE),
         "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
 
 
 @app.post("/webhook")
 def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
-    """Enforce maintainer allowlist, `agent-ready` label, and atomic Firestore lease."""
+    """Enforce maintainer allowlist, `agent-ready` label, atomic Firestore lease, and Agent Engine dispatch."""
+    if req.repository not in ALLOWED_REPOS:
+        raise HTTPException(status_code=400, detail=f"Repository '{req.repository}' is not allowed")
+
     actor = req.actor.strip().lower()
     if actor not in ALLOWED_MAINTAINERS:
         raise HTTPException(
@@ -117,12 +265,41 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
     if not acquired:
         raise HTTPException(status_code=409, detail=info)
 
+    try:
+        engine_result = _invoke_agent_engine(
+            run_id=run_id,
+            repository=req.repository,
+            issue_number=req.issue_number,
+            actor=actor,
+            prompt_override=req.prompt,
+        )
+        final_status = engine_result.get("status", "COMPLETED")
+        doc_ref.update(
+            {
+                "status": final_status,
+                "completed_at": dt.datetime.now(dt.timezone.utc),
+                "agents_invoked": engine_result.get("agents_invoked", []),
+                "tools_invoked": engine_result.get("tools_invoked", []),
+                "summary": engine_result.get("summary", ""),
+            }
+        )
+    except Exception as exc:
+        doc_ref.update(
+            {
+                "status": "FAILED",
+                "completed_at": dt.datetime.now(dt.timezone.utc),
+                "error": str(exc)[:500],
+            }
+        )
+        raise HTTPException(status_code=502, detail=f"Agent Engine execution failed: {exc}")
+
     return {
         "status": "dispatched",
         "run_id": run_id,
         "repository": req.repository,
         "issue_number": req.issue_number,
         "lease_expires_at": expires_at.isoformat(),
+        "agent_engine": engine_result,
     }
 
 
@@ -139,6 +316,8 @@ def list_leases() -> dict[str, Any]:
                 "status": data.get("status"),
                 "actor": data.get("actor"),
                 "trigger": data.get("trigger"),
+                "agents_invoked": data.get("agents_invoked", []),
+                "tools_invoked": data.get("tools_invoked", []),
             }
         )
     return {"leases": items}
