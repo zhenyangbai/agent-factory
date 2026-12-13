@@ -108,6 +108,9 @@ flowchart LR
 - **Vertex AI Agent Engine (`us-central1`, Gemini 4 models on `global`)**:
   - Prod runtime (`zy-af-factory-prod`, SA `agent-coder`): `projects/73939199114/locations/us-central1/reasoningEngines/3185180457184526336`
   - Dev runtime (`zy-af-factory-dev`, SA `factory-dev-coder`): `projects/941930897449/locations/us-central1/reasoningEngines/1312808912105242624`
+- **Gemini Enterprise / Agent Registry (`zysobi` `277755707456`, `SOBI_ONLY` experience)**:
+  - Registered Agent (`Agent Factory (Hybrid Neon + EGM)`): `projects/zysobi/locations/global/services/agent-factory-prod` → `projects/277755707456/locations/global/agents/agentregistry-00000000-0000-0000-9b83-0f20e03375a8`
+  - Registered MCP Server (`Agent Factory SSM MCP Server`): `projects/zysobi/locations/global/services/agent-factory-ssm-mcp` (`https://ssm-mcp-2og4mixpkq-uc.a.run.app/mcp`)
 - **Factory Cloud Run Services (`zy-af-factory-prod`, `us-central1`, `--no-allow-unauthenticated`)**:
   - `dispatcher`: `https://dispatcher-2og4mixpkq-uc.a.run.app` (wired to prod Agent Engine + Firestore `agent_leases` + Cloud Scheduler `dispatcher-poll-5m`)
   - `brd-converter`: `https://brd-converter-2og4mixpkq-uc.a.run.app` (`/convert` + `/convert-gdoc` native Google Docs Approvals API)
