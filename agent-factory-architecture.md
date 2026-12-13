@@ -131,7 +131,14 @@ A business user drafts the BRD with the Gemini BRD assistant, and an owner appro
 ### Build
 Every 5 minutes the dispatcher polls for issues labelled `agent-ready`, or runs immediately on an `/agent` comment from an authorized maintainer/CODEOWNER. To prevent races between polling and webhooks, the dispatcher acquires an atomic lease (transitioning `agent-ready` → `agent-in-progress` with a lease record) before launching a run.
 
-On **Vertex AI Agent Engine** (Agent Runtime), **Carbon** plans, **Neon** codes on an `agent/*` branch, and **Hydrogen** runs unit and integration tests—all through the SSM MCP server with per-agent scoped credentials. Runs enforce max self-heal retries, token budgets, and wall-clock timeouts; if tests or CI still fail after the cap, the agent applies `agent-blocked` and posts a failure summary for a human. A separate read-only **Factory status agent** queries SSM through the MCP server to report queue depth, active leases, and blocked issues.
+On **Vertex AI Agent Engine** (Agent Runtime), the factory uses a **Hybrid Neon Router + Deterministic Elephant-Goldfish Model (EGM) Pipeline** (`agents/factory/agent.py`):
+- **Hybrid Neon Router (`agent_factory_orchestrator`, `gemini-4-neon`)**: routes ad-hoc read-only questions directly to `quick_planner` / `quick_tester` and dispatches full issue runs straight into the deterministic `egm_sdlc_pipeline` (`SequentialAgent`).
+- **Stage 1 — Elephant Planner (`carbon_planner`, `gemini-4-carbon`)**: holds full issue + repo context (`get_ssm_issue`, `read_ssm_file`) and drafts `implementation_plan`.
+- **Stage 2 — Goldfish Spec Review (`ParallelAgent`, `include_contents="none"`)**: two fresh-context reviewers with **zero prior conversation history** audit `{implementation_plan}` in parallel to eliminate sunk-cost bias—`goldfish_design_critic` (`gemini-4-neon`, security & architecture) and `goldfish_readiness_auditor` (`gemini-4-hydrogen`, branch/file/test/issue-link ambiguity).
+- **Stage 3 — Elephant Plan Refiner (`plan_refiner`, `gemini-4-neon`)**: resolves all Goldfish findings into `approved_spec` before a single line of code is written.
+- **Stage 4 — Runtime-Bounded Self-Heal Loop (`LoopAgent`, `max_iterations=3`)**: **Elephant Coder (`neon_coder`, `gemini-4-neon`)** commits code + tests to an `agent/*` branch and opens a `Fixes: #N` SSM PR, then **Goldfish Tester (`hydrogen_tester`, `gemini-4-hydrogen`, `include_contents="none"`)** verifies the PR and staging/preview `/readyz` with fresh eyes—exiting via `approve_and_exit_loop` on pass, or feeding structured failure evidence back to Neon (after 3 failed iterations, recommending `agent-blocked`).
+- **Interactive Spec-Driven Dev (Workstation / Antigravity)**: engineers can also run `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, and `/egm:egm-drift-report` locally before Human Gate 1/2 to keep checked-in design specs (`docs/designs/`) aligned with source code.
+- A separate read-only **Factory status agent** queries SSM through the MCP server to report queue depth, active leases, and blocked issues.
 
 ### Verify
 Opening a PR triggers Cloud Build in a private pool:
