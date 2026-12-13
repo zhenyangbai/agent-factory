@@ -1,7 +1,17 @@
-"""BRD -> Secure Source Manager Issues Converter (Cloud Run)."""
+"""BRD -> Secure Source Manager Issues Converter (Cloud Run).
+
+Supports versioned BRD re-approvals with state-aware upsert semantics:
+- Unchanged REQ-NNN (matching SHA-256 content hash) -> skipped_unchanged
+- Modified REQ-NNN while existing issue is OPEN -> patches issue body + posts diff comment
+- Modified REQ-NNN after prior issue is CLOSED -> creates a new Change Request issue (never mutates closed history)
+- [DESCOPED] / [DEPRECATED] REQ-NNN -> closes OPEN issues or creates a removal request for CLOSED issues
+- Produces a deterministic docs/brd/<doc_id>.md snapshot payload for Git spec versioning
+"""
 
 from __future__ import annotations
 
+import difflib
+import hashlib
 import os
 import re
 from typing import Any
@@ -12,38 +22,221 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Agent Factory BRD Converter", version="0.1.0")
+app = FastAPI(title="Agent Factory BRD Converter", version="0.2.0")
 
 SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_REPO = os.getenv("SSM_REPO", "app")
 SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
+
 REQ_HEADER_RE = re.compile(r"^##\s+(REQ-\d{3,})\s*[:\-]\s*(.+)$", re.MULTILINE)
+DESCOPED_RE = re.compile(r"\[(DESCOPED|DEPRECATED)\]", re.IGNORECASE)
+TITLE_REQ_RE = re.compile(r"^(REQ-\d{3,})\b")
+BRD_META_RE = re.compile(r"<!--\s*brd-meta:([^>]+?)\s*-->")
+SPEC_START_MARKER = "<!-- brd-spec:start -->"
+SPEC_END_MARKER = "<!-- brd-spec:end -->"
 
 
 class ConvertRequest(BaseModel):
     doc_id: str = Field(..., min_length=1)
+    doc_revision_id: str = Field(
+        default="v1",
+        min_length=1,
+        description="Google Docs revision ID or semantic version tag for this approved BRD",
+    )
     approval_state: str = Field(..., description="Native Google Docs Approvals API status")
     approver_email: str = Field(..., min_length=3)
     markdown_body: str = Field(..., min_length=1)
     dry_run: bool = False
 
 
-def parse_req_blocks(markdown_body: str) -> list[dict[str, str]]:
-    """Extract deterministic REQ-NNN blocks from approved BRD markdown."""
+def compute_req_hash(summary: str, body: str, descoped: bool) -> str:
+    """Deterministic SHA-256 fingerprint of a requirement's normalized content."""
+    normalized = "\n".join(line.rstrip() for line in body.strip().splitlines())
+    canonical = f"summary={summary.strip()}\ndescaped={str(descoped).lower()}\nbody={normalized}"
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def parse_req_blocks(markdown_body: str) -> list[dict[str, Any]]:
+    """Extract deterministic REQ-NNN blocks with content hashes and descope flags."""
     matches = list(REQ_HEADER_RE.finditer(markdown_body))
-    blocks: list[dict[str, str]] = []
+    blocks: list[dict[str, Any]] = []
     for idx, m in enumerate(matches):
         start = m.end()
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(markdown_body)
+        req_id = m.group(1).strip()
+        raw_summary = m.group(2).strip()
+        body = markdown_body[start:end].strip()
+        descoped = bool(DESCOPED_RE.search(raw_summary))
+        clean_summary = DESCOPED_RE.sub("", raw_summary).strip(" -:")
+        req_hash = compute_req_hash(clean_summary, body, descoped)
         blocks.append(
             {
-                "req_id": m.group(1).strip(),
-                "title": f"{m.group(1).strip()}: {m.group(2).strip()}",
-                "body": markdown_body[start:end].strip(),
+                "req_id": req_id,
+                "summary": clean_summary or raw_summary,
+                "title": f"{req_id}: {raw_summary}",
+                "body": body,
+                "descoped": descoped,
+                "hash": req_hash,
             }
         )
     return blocks
+
+
+def format_brd_meta(
+    *,
+    doc_id: str,
+    doc_revision_id: str,
+    req_id: str,
+    req_hash: str,
+    descoped: bool,
+) -> str:
+    return (
+        f"<!-- brd-meta:doc_id={doc_id};rev={doc_revision_id};req_id={req_id};"
+        f"hash={req_hash};descoped={str(descoped).lower()} -->"
+    )
+
+
+def parse_brd_meta(issue_body: str) -> dict[str, str]:
+    match = BRD_META_RE.search(issue_body or "")
+    if not match:
+        return {}
+    meta: dict[str, str] = {}
+    for pair in match.group(1).split(";"):
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            meta[k.strip()] = v.strip()
+    return meta
+
+
+def extract_spec_body(issue_body: str) -> str:
+    """Recover the embedded requirement body from an existing SSM issue for diffing."""
+    if not issue_body:
+        return ""
+    if SPEC_START_MARKER in issue_body and SPEC_END_MARKER in issue_body:
+        between = issue_body.split(SPEC_START_MARKER, 1)[1].split(SPEC_END_MARKER, 1)[0]
+        return between.strip()
+    return issue_body.strip()
+
+
+def build_unified_diff(old_body: str, new_body: str, req_id: str, old_rev: str, new_rev: str) -> str:
+    diff_lines = list(
+        difflib.unified_diff(
+            old_body.splitlines(),
+            new_body.splitlines(),
+            fromfile=f"{req_id} ({old_rev})",
+            tofile=f"{req_id} ({new_rev})",
+            lineterm="",
+        )
+    )
+    if not diff_lines:
+        return "(title/metadata changed; requirement body unchanged)"
+    return "\n".join(diff_lines)
+
+
+def render_issue_body(
+    *,
+    req: ConvertRequest,
+    block: dict[str, Any],
+    banner: str | None = None,
+    supersedes_issue: str | None = None,
+    diff_text: str | None = None,
+) -> str:
+    parts: list[str] = []
+    if banner:
+        parts.append(banner)
+    parts.append(
+        f"Source BRD: `{req.doc_id}` · Revision: `{req.doc_revision_id}` "
+        f"(Approved by `{req.approver_email}`)"
+    )
+    if supersedes_issue:
+        parts.append(f"Supersedes / updates closed issue: `{supersedes_issue}`")
+    parts.append(f"{SPEC_START_MARKER}\n{block['body']}\n{SPEC_END_MARKER}")
+    if diff_text:
+        parts.append(f"### Spec Diff\n```diff\n{diff_text}\n```")
+    parts.append(
+        "_Managed by Agent Factory BRD Converter. Apply `agent-ready` label to authorize build._"
+    )
+    parts.append(
+        format_brd_meta(
+            doc_id=req.doc_id,
+            doc_revision_id=req.doc_revision_id,
+            req_id=block["req_id"],
+            req_hash=block["hash"],
+            descoped=block["descoped"],
+        )
+    )
+    return "\n\n".join(parts)
+
+
+def build_git_snapshot(req: ConvertRequest, blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build a deterministic markdown snapshot for committing to docs/brd/<doc_id>.md."""
+    safe_doc_id = re.sub(r"[^a-zA-Z0-9._-]+", "-", req.doc_id.strip()).strip("-") or "brd"
+    req_ids = ", ".join(b["req_id"] for b in blocks)
+    snapshot_md = (
+        "---\n"
+        f"doc_id: {req.doc_id}\n"
+        f"doc_revision_id: {req.doc_revision_id}\n"
+        f"approval_state: {req.approval_state.upper()}\n"
+        f"approver_email: {req.approver_email}\n"
+        f"requirements: [{req_ids}]\n"
+        "---\n\n"
+        f"{req.markdown_body.strip()}\n"
+    )
+    return {
+        "path": f"docs/brd/{safe_doc_id}.md",
+        "doc_revision_id": req.doc_revision_id,
+        "content_sha256": hashlib.sha256(snapshot_md.encode("utf-8")).hexdigest(),
+        "markdown": snapshot_md,
+    }
+
+
+def _issue_sort_key(issue: dict[str, Any]) -> tuple[str, int, str]:
+    name = str(issue.get("name", ""))
+    tail = name.rsplit("/", 1)[-1]
+    num = int(tail) if tail.isdigit() else 0
+    return (str(issue.get("createTime", "")), num, name)
+
+
+def _select_latest_issue(issues: list[dict[str, Any]]) -> dict[str, Any]:
+    """Prefer the most recent OPEN issue for a REQ-NNN; otherwise the most recent CLOSED one."""
+    open_issues = [i for i in issues if i.get("state", "OPEN").upper() != "CLOSED"]
+    pool = open_issues if open_issues else issues
+    return sorted(pool, key=_issue_sort_key)[-1]
+
+
+def _index_existing_issues(issues: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    indexed: dict[str, list[dict[str, Any]]] = {}
+    for item in issues:
+        meta = parse_brd_meta(item.get("body", ""))
+        req_id = meta.get("req_id")
+        if not req_id:
+            m = TITLE_REQ_RE.match(item.get("title", ""))
+            if m:
+                req_id = m.group(1)
+        if req_id:
+            indexed.setdefault(req_id, []).append(item)
+    return indexed
+
+
+async def _list_all_issues(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
+) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
+    page_token: str | None = None
+    for _ in range(25):
+        params: dict[str, Any] = {"pageSize": 100}
+        if page_token:
+            params["pageToken"] = page_token
+        resp = await client.get(base_url, headers=headers, params=params)
+        if resp.status_code != 200:
+            break
+        data = resp.json()
+        issues.extend(data.get("issues", []))
+        page_token = data.get("nextPageToken")
+        if not page_token:
+            break
+    return issues
 
 
 def _adc_headers() -> dict[str, str]:
@@ -57,6 +250,7 @@ def healthz() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "brd-converter",
+        "version": app.version,
         "ssm_repo": f"{SSM_PROJECT}/{SSM_REGION}/{SSM_REPO}",
     }
 
@@ -74,54 +268,254 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
     if not blocks:
         raise HTTPException(status_code=400, detail="No REQ-NNN blocks found in BRD")
 
+    snapshot = build_git_snapshot(req, blocks)
+
     if req.dry_run:
         return {
             "doc_id": req.doc_id,
+            "doc_revision_id": req.doc_revision_id,
             "approved_by": req.approver_email,
             "dry_run": True,
-            "requirements": [b["req_id"] for b in blocks],
+            "requirements": [
+                {"req_id": b["req_id"], "hash": b["hash"], "descoped": b["descoped"]}
+                for b in blocks
+            ],
+            "git_snapshot": {
+                "path": snapshot["path"],
+                "doc_revision_id": snapshot["doc_revision_id"],
+                "content_sha256": snapshot["content_sha256"],
+            },
         }
 
-    base_url = (
-        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+    api_root = f"https://{SSM_API_HOST}/v1"
+    issues_url = (
+        f"{api_root}/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
         f"/repositories/{SSM_REPO}/issues"
     )
     headers = _adc_headers()
     results: list[dict[str, Any]] = []
 
     async with httpx.AsyncClient(timeout=20.0) as client:
-        # Idempotency: inspect existing issues so re-approvals never create duplicate REQ issues
-        existing_resp = await client.get(base_url, headers=headers)
-        existing_by_req: dict[str, str] = {}
-        if existing_resp.status_code == 200:
-            for item in existing_resp.json().get("issues", []):
-                title = item.get("title", "")
-                m = re.match(r"^(REQ-\d{3,})\b", title)
-                if m:
-                    existing_by_req[m.group(1)] = item.get("name", "")
+        existing_issues = await _list_all_issues(client, issues_url, headers)
+        existing_by_req = _index_existing_issues(existing_issues)
 
         for block in blocks:
             req_id = block["req_id"]
-            if req_id in existing_by_req:
+            existing_list = existing_by_req.get(req_id, [])
+
+            # Case A: Brand new requirement
+            if not existing_list:
+                if block["descoped"]:
+                    results.append(
+                        {"req_id": req_id, "action": "skipped_descoped_new", "hash": block["hash"]}
+                    )
+                    continue
+
+                payload = {
+                    "title": block["title"],
+                    "body": render_issue_body(req=req, block=block),
+                }
+                resp = await client.post(issues_url, headers=headers, json=payload)
+                if resp.status_code >= 300:
+                    results.append(
+                        {
+                            "req_id": req_id,
+                            "action": "error",
+                            "status_code": resp.status_code,
+                            "detail": resp.text[:300],
+                        }
+                    )
+                else:
+                    results.append(
+                        {
+                            "req_id": req_id,
+                            "action": "created",
+                            "issue": resp.json().get("name", ""),
+                            "hash": block["hash"],
+                        }
+                    )
+                continue
+
+            # Existing issue(s) found for this REQ-NNN
+            latest = _select_latest_issue(existing_list)
+            issue_name = latest.get("name", "")
+            issue_state = str(latest.get("state", "OPEN")).upper()
+            prev_meta = parse_brd_meta(latest.get("body", ""))
+            prev_hash = prev_meta.get("hash")
+            prev_rev = prev_meta.get("rev", "prior")
+
+            # Case B: Unchanged content hash (idempotent no-op)
+            if prev_hash and prev_hash == block["hash"]:
                 results.append(
-                    {"req_id": req_id, "action": "skipped_existing", "issue": existing_by_req[req_id]}
+                    {
+                        "req_id": req_id,
+                        "action": "skipped_unchanged",
+                        "issue": issue_name,
+                        "hash": block["hash"],
+                    }
                 )
                 continue
 
-            payload = {
-                "title": block["title"],
-                "body": (
-                    f"Source BRD: `{req.doc_id}` (Approved by `{req.approver_email}`)\n\n"
-                    f"{block['body']}\n\n"
-                    "_Created by Agent Factory BRD Converter. Apply `agent-ready` label to authorize build._"
-                ),
-            }
-            resp = await client.post(base_url, headers=headers, json=payload)
-            if resp.status_code >= 300:
+            # Case C: Existing OPEN issue was descoped -> stamp descoped metadata, comment, and close
+            if issue_state != "CLOSED" and block["descoped"]:
+                descope_banner = (
+                    f"> **DESCOPED (BRD rev `{req.doc_revision_id}`):** "
+                    f"Closed before merge by `{req.approver_email}`."
+                )
+                patch_payload: dict[str, Any] = {
+                    "title": block["title"],
+                    "body": render_issue_body(req=req, block=block, banner=descope_banner),
+                }
+                if latest.get("etag"):
+                    patch_payload["etag"] = latest["etag"]
+                await client.patch(
+                    f"{api_root}/{issue_name}",
+                    headers=headers,
+                    params={"updateMask": "title,body"},
+                    json=patch_payload,
+                )
+                comment_body = (
+                    f"Requirement `{req_id}` marked `[DESCOPED]` in BRD `{req.doc_id}` "
+                    f"revision `{req.doc_revision_id}` (approved by `{req.approver_email}`). "
+                    "Closing open issue; any in-flight `agent/*` PR should be closed."
+                )
+                await client.post(
+                    f"{api_root}/{issue_name}/issueComments",
+                    headers=headers,
+                    json={"body": comment_body},
+                )
+                close_resp = await client.post(f"{api_root}/{issue_name}:close", headers=headers)
+                if close_resp.status_code >= 300:
+                    results.append(
+                        {
+                            "req_id": req_id,
+                            "action": "error",
+                            "issue": issue_name,
+                            "status_code": close_resp.status_code,
+                            "detail": close_resp.text[:300],
+                        }
+                    )
+                else:
+                    results.append(
+                        {
+                            "req_id": req_id,
+                            "action": "closed_descoped",
+                            "issue": issue_name,
+                            "hash": block["hash"],
+                        }
+                    )
+                continue
+
+            prev_spec_body = extract_spec_body(latest.get("body", ""))
+            diff_text = build_unified_diff(
+                prev_spec_body, block["body"], req_id, prev_rev, req.doc_revision_id
+            )
+
+            # Case D: Existing OPEN issue modified -> PATCH body + post diff comment
+            if issue_state != "CLOSED":
+                banner = (
+                    f"> **SCOPE CHANGED (`{prev_rev}` → `{req.doc_revision_id}`):** "
+                    "Human review required before applying or re-applying `agent-ready` (Gate 2)."
+                )
+                patch_payload: dict[str, Any] = {
+                    "title": block["title"],
+                    "body": render_issue_body(req=req, block=block, banner=banner),
+                }
+                if latest.get("etag"):
+                    patch_payload["etag"] = latest["etag"]
+
+                patch_resp = await client.patch(
+                    f"{api_root}/{issue_name}",
+                    headers=headers,
+                    params={"updateMask": "title,body"},
+                    json=patch_payload,
+                )
+                if patch_resp.status_code >= 300:
+                    results.append(
+                        {
+                            "req_id": req_id,
+                            "action": "error",
+                            "issue": issue_name,
+                            "status_code": patch_resp.status_code,
+                            "detail": patch_resp.text[:300],
+                        }
+                    )
+                    continue
+
+                comment_body = (
+                    f"### BRD Scope Change (`{prev_rev}` → `{req.doc_revision_id}`)\n"
+                    f"Approved by `{req.approver_email}` in `{req.doc_id}`.\n\n"
+                    f"```diff\n{diff_text}\n```\n\n"
+                    "_Pause in-flight agent runs and re-confirm `agent-ready` before re-dispatching._"
+                )
+                await client.post(
+                    f"{api_root}/{issue_name}/issueComments",
+                    headers=headers,
+                    json={"body": comment_body},
+                )
                 results.append(
-                    {"req_id": req_id, "action": "error", "status_code": resp.status_code, "detail": resp.text[:300]}
+                    {
+                        "req_id": req_id,
+                        "action": "updated_open_scope_changed",
+                        "issue": issue_name,
+                        "previous_rev": prev_rev,
+                        "hash": block["hash"],
+                    }
+                )
+                continue
+
+            # Case E: Existing issue is CLOSED -> never mutate/reopen; open a Change/Removal Request
+            if block["descoped"]:
+                cr_title = f"{req_id} [REMOVE rev {req.doc_revision_id}]: {block['summary']}"
+                action_name = "created_removal_request"
+                banner = (
+                    f"> **REMOVAL REQUEST (BRD rev `{req.doc_revision_id}`):** "
+                    f"Previously shipped `{req_id}` (`{issue_name}`) was descoped. "
+                    "Remove/revert via normal PR + CI + Gate 3."
                 )
             else:
-                results.append({"req_id": req_id, "action": "created", "issue": resp.json().get("name", "")})
+                cr_title = f"{req_id} (rev {req.doc_revision_id}): {block['summary']}"
+                action_name = "created_change_request"
+                banner = (
+                    f"> **CHANGE REQUEST (`{prev_rev}` → `{req.doc_revision_id}`):** "
+                    f"Appends a new tracked issue without mutating closed `{issue_name}`."
+                )
 
-    return {"doc_id": req.doc_id, "approved_by": req.approver_email, "results": results}
+            cr_payload = {
+                "title": cr_title,
+                "body": render_issue_body(
+                    req=req,
+                    block=block,
+                    banner=banner,
+                    supersedes_issue=issue_name,
+                    diff_text=diff_text,
+                ),
+            }
+            cr_resp = await client.post(issues_url, headers=headers, json=cr_payload)
+            if cr_resp.status_code >= 300:
+                results.append(
+                    {
+                        "req_id": req_id,
+                        "action": "error",
+                        "status_code": cr_resp.status_code,
+                        "detail": cr_resp.text[:300],
+                    }
+                )
+            else:
+                results.append(
+                    {
+                        "req_id": req_id,
+                        "action": action_name,
+                        "issue": cr_resp.json().get("name", ""),
+                        "supersedes": issue_name,
+                        "hash": block["hash"],
+                    }
+                )
+
+    return {
+        "doc_id": req.doc_id,
+        "doc_revision_id": req.doc_revision_id,
+        "approved_by": req.approver_email,
+        "results": results,
+        "git_snapshot": snapshot,
+    }

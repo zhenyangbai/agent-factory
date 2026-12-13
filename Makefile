@@ -1,7 +1,7 @@
 .PHONY: test eval web run
 
 test:
-	pytest tests/tools
+	pytest tests/tools tests/services
 
 eval:
 	adk eval agents/factory evals/smoke.evalset.json
