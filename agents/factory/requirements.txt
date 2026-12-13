@@ -2,3 +2,4 @@ google-adk>=1.0.0
 google-auth>=2.35.0
 requests>=2.32.0
 pyyaml>=6.0
+dulwich>=0.22.0

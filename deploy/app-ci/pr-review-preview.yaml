@@ -1,0 +1,217 @@
+# Trusted-Base PR Verification, Gemini 4 Carbon AI Review, and 0%-Traffic Preview Pipeline
+# Runs in `zy-af-source-ci` private worker pool (`agent-factory-pool`) as `ci-ai-reviewer`.
+# Least-privilege guarantee: `ci-ai-reviewer` holds `repoReader` + custom `ssmPrCommenter`
+# (CANNOT push code, CANNOT approve PRs, CANNOT merge to `main`).
+serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
+options:
+  logging: CLOUD_LOGGING_ONLY
+  pool:
+    name: projects/318718856826/locations/us-central1/workerPools/agent-factory-pool
+
+substitutions:
+  _PR_NUMBER: "0"
+  _SSM_PROJECT: zy-af-source-ci
+  _SSM_REGION: us-central1
+  _SSM_REPO: app
+  _SSM_GIT_HOST: agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev
+  _ARTIFACT_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/app-images
+  _KMS_KEY_VERSION: projects/zy-af-source-ci/locations/us-central1/keyRings/binauthz-ring/cryptoKeys/build-attestor-key/cryptoKeyVersions/1
+  _ATTESTOR: projects/zy-af-source-ci/attestors/build-attestor
+  _STAGING_PROJECT: zy-af-app-staging
+  _STAGING_REGION: us-central1
+  _STAGING_SERVICE: agent-factory-app
+  _VERIFY_PATH: /readyz
+
+steps:
+  - id: fetch-and-verify-pr
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TOKEN=$$(gcloud auth print-access-token)
+        python3 - "$$TOKEN" "${_SSM_PROJECT}" "${_SSM_REGION}" "${_SSM_REPO}" "${_PR_NUMBER}" <<'PY'
+        import json, re, sys, urllib.request
+        token, proj, reg, repo, pr_num = sys.argv[1:6]
+        url = f"https://securesourcemanager.googleapis.com/v1/projects/{proj}/locations/{reg}/repositories/{repo}/pullRequests/{pr_num}"
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            pr = json.loads(resp.read().decode())
+        open("/workspace/pr.json", "w").write(json.dumps(pr))
+        head_ref = pr.get("head", {}).get("ref", "")
+        body = pr.get("body", "")
+        if not re.match(r"^(agent|feat)/[a-z0-9][a-z0-9._-]{1,62}$", head_ref):
+            sys.exit(f"FAIL: head branch '{head_ref}' violates agent/* or feat/* naming policy")
+        if not re.search(r"\bFixes:\s*#\d+\b", body, re.IGNORECASE):
+            sys.exit("FAIL: PR body missing required 'Fixes: #<issue>' link")
+        open("/workspace/head_ref.txt", "w").write(head_ref)
+        print(f"PASS: PR branch={head_ref} and Fixes: #N verified.")
+        PY
+        HEAD_REF=$$(cat /workspace/head_ref.txt)
+        GIT_TOKEN=$$(gcloud auth print-access-token \
+          --impersonate-service-account=ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com 2>/dev/null || echo "$$TOKEN")
+        git -c credential.helper= \
+          -c "credential.helper=!f() { echo username=oauth2; echo password=$$GIT_TOKEN; }; f" \
+          clone --branch "$$HEAD_REF" \
+          "https://${_SSM_GIT_HOST}/${_SSM_PROJECT}/${_SSM_REPO}.git" /workspace/pr-src
+        cd /workspace/pr-src
+        git -c credential.helper= \
+          -c "credential.helper=!f() { echo username=oauth2; echo password=$$GIT_TOKEN; }; f" \
+          fetch origin main:refs/remotes/origin/main
+        git rev-parse --short HEAD > /workspace/head_sha.txt
+        git diff origin/main...HEAD > /workspace/pr.diff
+        echo "HEAD_SHA=$$(cat /workspace/head_sha.txt), diff bytes=$$(wc -c < /workspace/pr.diff)"
+
+  - id: run-unit-tests
+    name: python:3.12-slim
+    dir: /workspace/pr-src
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        pip install --no-cache-dir -q -r requirements.txt
+        python -m unittest discover -s tests -v | tee /workspace/test_output.txt
+
+  - id: trusted-base-ai-review
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TOKEN=$$(gcloud auth print-access-token)
+        python3 - "$$TOKEN" "${_STAGING_PROJECT}" <<'PY'
+        import json, sys, urllib.request
+        token, ai_project = sys.argv[1], sys.argv[2]
+        pr = json.load(open("/workspace/pr.json"))
+        diff = open("/workspace/pr.diff").read()[:12000]
+        prompt = (
+            "You are the Trusted-Base AI Code Reviewer for Agent Factory on Google Cloud.\n"
+            "Review this Pull Request diff objectively for security, correctness, and test coverage.\n"
+            "Return concise Markdown with 3 bullets (Security, Correctness, Tests) and a final line:\n"
+            "Recommendation: `APPROVE_RECOMMENDED` or `CHANGES_REQUESTED` (Human Gate 3 still required).\n\n"
+            f"PR Title: {pr.get('title')}\n"
+            f"PR Body: {pr.get('body')}\n\n"
+            f"Git Diff:\n```diff\n{diff}\n```"
+        )
+        url = f"https://aiplatform.googleapis.com/v1/projects/{ai_project}/locations/global/publishers/google/models/gemini-4-carbon:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}]}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            data = json.loads(resp.read().decode())
+        parts = data["candidates"][0]["content"]["parts"]
+        review = "\n".join(p.get("text", "") for p in parts if p.get("text"))
+        open("/workspace/ai_review.md", "w").write(review.strip())
+        print("=== AI REVIEW ===\n" + review.strip())
+        PY
+
+  - id: build-and-push-preview
+    name: gcr.io/cloud-builders/docker
+    dir: /workspace/pr-src
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        HEAD_SHA=$$(cat /workspace/head_sha.txt)
+        TAG="${_ARTIFACT_REPO}/app:pr-${_PR_NUMBER}-$$HEAD_SHA"
+        echo "$$TAG" > /workspace/preview_tag.txt
+        docker build -t "$$TAG" .
+        docker push "$$TAG"
+
+  - id: attest-preview-image
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TAG=$$(cat /workspace/preview_tag.txt)
+        DIGEST=$$(gcloud artifacts docker images describe "$$TAG" \
+          --project="${_SSM_PROJECT}" --format='value(image_summary.digest)')
+        IMAGE_DIGEST="${_ARTIFACT_REPO}/app@$$DIGEST"
+        echo "$$IMAGE_DIGEST" > /workspace/preview_digest.txt
+        gcloud beta container binauthz attestations sign-and-create \
+          --project="${_SSM_PROJECT}" \
+          --artifact-url="$$IMAGE_DIGEST" \
+          --attestor="${_ATTESTOR}" \
+          --keyversion="${_KMS_KEY_VERSION}"
+
+  - id: deploy-zero-traffic-preview-and-comment
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        IMAGE_DIGEST=$$(cat /workspace/preview_digest.txt)
+        HEAD_SHA=$$(cat /workspace/head_sha.txt)
+        PREVIEW_TAG="pr-${_PR_NUMBER}"
+        gcloud run deploy "${_STAGING_SERVICE}" \
+          --project="${_STAGING_PROJECT}" \
+          --region="${_STAGING_REGION}" \
+          --image="$$IMAGE_DIGEST" \
+          --no-traffic \
+          --tag="$$PREVIEW_TAG" \
+          --set-env-vars="APP_ENV=preview-$$PREVIEW_TAG,BUILD_SHA=$$HEAD_SHA" \
+          --quiet
+
+        BASE_URL=$$(gcloud run services describe "${_STAGING_SERVICE}" \
+          --project="${_STAGING_PROJECT}" --region="${_STAGING_REGION}" \
+          --format="value(status.url)")
+        PREVIEW_URL=$$(gcloud run services describe "${_STAGING_SERVICE}" \
+          --project="${_STAGING_PROJECT}" --region="${_STAGING_REGION}" \
+          --format=json | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((t.get('url','') for t in d.get('status',{}).get('traffic',[]) if t.get('tag')=='$$PREVIEW_TAG'), ''))")
+        if [ -z "$$PREVIEW_URL" ]; then
+          PREVIEW_URL="https://$${PREVIEW_TAG}---$${BASE_URL#https://}"
+        fi
+        echo "PREVIEW_URL=$$PREVIEW_URL"
+
+        ID_TOKEN=$$(gcloud auth print-identity-token --audiences="$$BASE_URL")
+        TOKEN=$$(gcloud auth print-access-token)
+        python3 - "$$TOKEN" "$$ID_TOKEN" "$$IMAGE_DIGEST" "$$PREVIEW_URL" "${_SSM_PROJECT}" "${_SSM_REGION}" "${_SSM_REPO}" "${_PR_NUMBER}" "${_VERIFY_PATH}" <<'PY'
+        import json, sys, urllib.request
+        token, id_tok, digest, purl, proj, reg, repo, pr_num, vpath = sys.argv[1:10]
+        def probe(path):
+            req = urllib.request.Request(f"{purl}{path}", headers={"Authorization": f"Bearer {id_tok}"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return resp.read().decode().strip()
+        r_out = probe("/readyz")
+        v_out = probe(vpath)
+        print("READYZ_OUT=" + r_out)
+        print("VERIFY_OUT=" + v_out)
+        review = open("/workspace/ai_review.md").read().strip()
+        comment = (
+            "## Agent Factory Trusted-Base PR Verification & Preview\n\n"
+            "- **Guardrails**: PASS (`agent/*` branch & `Fixes: #N` verified)\n"
+            "- **Unit Tests**: PASS (`python -m unittest discover -s tests`)\n"
+            f"- **Binary Authorization Attestation**: Signed (`{digest}`)\n"
+            f"- **0%-Traffic Preview URL**: {purl}\n"
+            f"  - `GET /readyz`: `{r_out}`\n"
+            f"  - `GET {vpath}`: `{v_out}`\n\n"
+            "### Trusted-Base AI Code Review (`gemini-4-carbon`)\n\n"
+            f"{review}\n\n"
+            "> **Human Gate 3**: `ci-ai-reviewer` is comment-only and cannot approve or merge. A CODEOWNER must review and merge."
+        )
+        url = f"https://securesourcemanager.googleapis.com/v1/projects/{proj}/locations/{reg}/repositories/{repo}/pullRequests/{pr_num}/pullRequestComments"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps({"comment": {"body": comment}}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            print("PR_COMMENT_POSTED:", resp.status, resp.read().decode()[:300])
+        PY

@@ -1,11 +1,17 @@
 from agents.factory.tools import (
     authorize_dispatch,
     check_staging_readiness,
+    create_ssm_pull_request,
     extract_linked_issues,
     get_ssm_issue,
+    list_ssm_files,
     list_ssm_issues,
     list_ssm_pull_requests,
+    post_ssm_pr_comment,
+    push_agent_branch_commit,
+    read_ssm_file,
     validate_agent_branch,
+    validate_repo_relative_path,
 )
 
 
@@ -19,6 +25,18 @@ def test_validate_agent_branch_blocks_protected_and_unscoped_branches():
     assert validate_agent_branch("master") is False
     assert validate_agent_branch("feat/bypass") is False
     assert validate_agent_branch("agent/") is False
+
+
+def test_validate_repo_relative_path_blocks_traversal_and_secrets():
+    assert validate_repo_relative_path("src/main.py") is True
+    assert validate_repo_relative_path("tests/test_smoke.py") is True
+    assert validate_repo_relative_path("/etc/passwd") is False
+    assert validate_repo_relative_path("../secrets.txt") is False
+    assert validate_repo_relative_path(".git/config") is False
+    assert validate_repo_relative_path(".env") is False
+    assert validate_repo_relative_path(".env.production") is False
+    assert validate_repo_relative_path("keys/sa.pem") is False
+    assert validate_repo_relative_path("credentials.json") is False
 
 
 def test_extract_linked_issues_parses_and_deduplicates():
@@ -66,10 +84,26 @@ def test_ssm_tools_reject_disallowed_repositories():
     assert "not allowed" in list_ssm_issues("evil-repo")["error"]
     assert "not allowed" in get_ssm_issue(1, "evil-repo")["error"]
     assert "not allowed" in list_ssm_pull_requests("../etc")["error"]
+    assert "not allowed" in list_ssm_files("evil-repo")["error"]
+    assert "not allowed" in read_ssm_file("src/main.py", "evil-repo")["error"]
+    assert "invalid or forbidden" in read_ssm_file(".env", "app")["error"]
 
 
-def test_check_staging_readiness_rejects_non_cloud_run_urls():
+def test_push_and_pr_guardrails_block_unsafe_operations():
+    assert "guardrail" in push_agent_branch_commit("app", "main", {"src/main.py": "x"}, "msg")["error"]
+    assert "not allowed" in push_agent_branch_commit("evil", "agent/2-x", {"src/main.py": "x"}, "msg")["error"]
+    assert "forbidden" in push_agent_branch_commit("app", "agent/2-x", {".env": "SECRET=1"}, "msg")["error"]
+    assert "forbidden" in push_agent_branch_commit("app", "agent/2-x", {"../escape.py": "x"}, "msg")["error"]
+
+    assert "guardrail" in create_ssm_pull_request("app", "main", "t", "Fixes: #2")["error"]
+    assert "Fixes: #" in create_ssm_pull_request("app", "agent/2-x", "t", "No issue link")["error"]
+    assert "pr_number" in post_ssm_pr_comment("app", 0, "hello")["error"]
+
+
+def test_check_staging_readiness_rejects_non_cloud_run_urls_and_bad_paths():
     assert "error" in check_staging_readiness("http://agent-factory-app.run.app")
     assert "error" in check_staging_readiness("https://example.com")
     assert "error" in check_staging_readiness("https://user@evil.run.app")
     assert "error" in check_staging_readiness("https://agent-factory-app.run.app/admin")
+    assert "error" in check_staging_readiness("https://agent-factory-app.run.app", "readyz")
+    assert "error" in check_staging_readiness("https://agent-factory-app.run.app", "/../etc/passwd")
