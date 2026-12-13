@@ -1,0 +1,33 @@
+{
+  "name": "Agent Factory (Hybrid Neon + EGM)",
+  "description": "Autonomous Google Cloud SDLC Agent Factory with Hybrid Neon Router, Elephant-Goldfish (EGM) spec review, Factory Status, and CodeMender.",
+  "url": "https://us-central1-aiplatform.googleapis.com/reasoningEngines/v1/projects/73939199114/locations/us-central1/reasoningEngines/3185180457184526336/api/a2a/factory",
+  "version": "1.0.0",
+  "protocolVersion": "0.3.0",
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain"],
+  "capabilities": {
+    "streaming": true,
+    "pushNotifications": false
+  },
+  "skills": [
+    {
+      "id": "egm_sdlc_pipeline",
+      "name": "EGM Spec-Driven SDLC Pipeline",
+      "description": "Plans with Carbon, audits specs with parallel Goldfish reviewers, implements src/** with Neon on agent/* branches, and verifies with Goldfish Hydrogen tests & private-pool CI (stops at Human Gate 3).",
+      "tags": ["sdlc", "ssm", "egm", "adk"]
+    },
+    {
+      "id": "factory_status_agent",
+      "name": "Factory Status Agent (Read-Only)",
+      "description": "Reports live Secure Source Manager open issues/PRs, Firestore atomic leases, and blocked runs.",
+      "tags": ["status", "firestore", "read-only"]
+    },
+    {
+      "id": "codemender_agent",
+      "name": "CodeMender Security Agent",
+      "description": "Audits Artifact Analysis container CVEs and drafts scoped agent/sec-* hardening PRs.",
+      "tags": ["security", "cve", "codemender"]
+    }
+  ]
+}
