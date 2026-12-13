@@ -26,12 +26,13 @@ flowchart LR
     subgraph FactoryProd["GCP Project: factory-prod"]
         Conv["BRD -> Issues Converter (Cloud Run)"]
         Disp["Dispatcher (5m poll + /agent webhook, atomic lease)"]
-        subgraph Runtime["Vertex AI Agent Engine (Agent Runtime)"]
-            Plan["Carbon (Planner)"]
-            Code["Neon (Coder)"]
-            Test["Hydrogen (Tester)"]
+        subgraph Runtime["Vertex AI Agent Engine (Hybrid Neon Router + EGM)"]
+            Router["Neon Router (gemini-4-neon)"]
+            Plan["1. Carbon (Elephant Planner)"]
+            GF["2. Goldfish Swarm (Design || Readiness -> Refiner)"]
+            Loop["3. Self-Heal Loop <=3 (Neon Code/PR <-> Goldfish Hydrogen Test)"]
             Status["Factory Status Agent (Read-Only)"]
-            Plan --> Code --> Test
+            Router --> Plan --> GF --> Loop
         end
         MCP["SSM MCP Server (Scoped per-agent RBAC)"]
         CM["CodeMender (Vuln -> Fix PR)"]
