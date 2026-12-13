@@ -1,4 +1,4 @@
-"""Secure Source Manager tools & deterministic guardrails for the ADK Agent Factory."""
+"""Secure Source Manager, Cloud Build CI, Status, and CodeMender tools for the ADK Agent Factory."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import io
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -15,6 +16,7 @@ from urllib.parse import urlparse
 BRANCH_PATTERN = re.compile(r"^agent/[a-z0-9][a-z0-9._-]{1,62}$")
 ISSUE_LINK_PATTERN = re.compile(r"\bFixes:\s*#(\d+)\b", re.IGNORECASE)
 
+FACTORY_PROJECT = os.getenv("GCP_PROJECT", "zy-af-factory-prod")
 SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
@@ -26,8 +28,35 @@ SSM_WEB_HOST = os.getenv(
     "SSM_WEB_HOST",
     "agent-factory-ssm-318718856826.us-central1.sourcemanager.dev",
 )
+CB_WORKER_POOL = os.getenv(
+    "CB_WORKER_POOL",
+    "projects/318718856826/locations/us-central1/workerPools/agent-factory-pool",
+)
+CB_SERVICE_ACCOUNT = os.getenv(
+    "CB_SERVICE_ACCOUNT",
+    "projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com",
+)
+STAGING_PROJECT = os.getenv("STAGING_PROJECT", "zy-af-app-staging")
+STAGING_SERVICE = os.getenv("STAGING_SERVICE", "agent-factory-app")
+ARTIFACT_REPO = os.getenv(
+    "ARTIFACT_REPO",
+    "us-central1-docker.pkg.dev/zy-af-source-ci/app-images",
+)
+KMS_KEY_VERSION = os.getenv(
+    "KMS_KEY_VERSION",
+    "projects/zy-af-source-ci/locations/us-central1/keyRings/binauthz-ring/cryptoKeys/build-attestor-key/cryptoKeyVersions/1",
+)
+BINAUTHZ_ATTESTOR = os.getenv(
+    "BINAUTHZ_ATTESTOR",
+    "projects/zy-af-source-ci/attestors/build-attestor",
+)
 ALLOWED_REPOS = {"app", "agent-factory", "sandbox"}
 FORBIDDEN_FILE_SUFFIXES = (".key", ".pem", ".p12")
+
+SSM_GIT_SCOPES = [
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/userinfo.email",
+]
 
 
 @dataclass(frozen=True)
@@ -57,6 +86,33 @@ def validate_repo_relative_path(file_path: str) -> bool:
     if name.endswith(FORBIDDEN_FILE_SUFFIXES):
         return False
     return True
+
+
+def is_test_file_path(file_path: str) -> bool:
+    """Return True if a path belongs to the test suite (`tests/**`, `test_*.py`, `*_test.py`)."""
+    p = PurePosixPath(file_path)
+    if p.parts and p.parts[0] in {"tests", "test"}:
+        return True
+    name = p.name.lower()
+    return name.startswith("test_") or name.endswith("_test.py")
+
+
+def validate_path_scope(file_path: str, scope: str) -> bool:
+    """Enforce role separation to prevent assertion softening ('grading your own homework').
+
+    - `src`: production/config files only (blocks `tests/**`, `test_*.py`, `*_test.py`).
+    - `tests`: test files only (blocks editing production `src/**`).
+    - `all`: any valid repo-relative non-secret path.
+    """
+    if not validate_repo_relative_path(file_path):
+        return False
+    if scope == "src":
+        return not is_test_file_path(file_path)
+    if scope == "tests":
+        return is_test_file_path(file_path)
+    if scope == "all":
+        return True
+    return False
 
 
 def extract_linked_issues(pr_body: str) -> list[int]:
@@ -89,12 +145,6 @@ def authorize_dispatch(
     return LeaseDecision(True, "lease granted")
 
 
-SSM_GIT_SCOPES = [
-    "https://www.googleapis.com/auth/cloud-platform",
-    "https://www.googleapis.com/auth/userinfo.email",
-]
-
-
 def _adc_token() -> str:
     import google.auth
     import google.auth.transport.requests
@@ -115,8 +165,6 @@ def _adc_git_token() -> str:
     creds.refresh(req)
     token = str(creds.token)
 
-    # Check if the metadata/ADC token already carries userinfo.email; if not (common on
-    # Vertex AI Agent Engine / GCE metadata servers), self-mint a scoped token via IAM Credentials.
     try:
         info = requests.get(
             "https://oauth2.googleapis.com/tokeninfo",
@@ -296,20 +344,15 @@ def read_ssm_file(file_path: str, repository: str = "app", ref: str = "main") ->
     return {"repository": repository, "ref": ref, "path": file_path, "sha": sha, "content": content}
 
 
-def push_agent_branch_commit(
+def _push_scoped_branch_commit(
+    *,
     repository: str,
     branch_name: str,
     files: dict[str, str],
     commit_message: str,
+    scope: str,
+    author: bytes,
 ) -> dict[str, Any]:
-    """Create a scoped `agent/*` branch from `main`, commit file updates, and push to SSM.
-
-    Args:
-        repository: Target SSM repository name ('app', 'sandbox', or 'agent-factory').
-        branch_name: Scoped agent branch name matching `agent/<issue>-<slug>` (never `main`).
-        files: Mapping of repo-relative file paths to full UTF-8 file contents.
-        commit_message: Clear Conventional Commit message.
-    """
     if repository not in ALLOWED_REPOS:
         return {"error": f"Repository '{repository}' is not allowed."}
     if not validate_agent_branch(branch_name):
@@ -319,6 +362,22 @@ def push_agent_branch_commit(
     for rel_path in files:
         if not validate_repo_relative_path(rel_path):
             return {"error": f"File path '{rel_path}' is invalid or forbidden."}
+        if not validate_path_scope(rel_path, scope):
+            if scope == "src":
+                return {
+                    "error": (
+                        f"Assertion-softening guardrail: Neon cannot edit test file '{rel_path}'. "
+                        "Independent tests under tests/** are owned by Goldfish hydrogen_tester."
+                    )
+                }
+            if scope == "tests":
+                return {
+                    "error": (
+                        f"Role-separation guardrail: Goldfish hydrogen_tester may only edit test files "
+                        f"under tests/**, not '{rel_path}'."
+                    )
+                }
+            return {"error": f"File path '{rel_path}' is outside allowed scope '{scope}'."}
     if not commit_message or not commit_message.strip():
         return {"error": "commit_message must be non-empty."}
 
@@ -327,18 +386,35 @@ def push_agent_branch_commit(
     token = _adc_git_token()
     git_url = f"https://{SSM_GIT_HOST}/{SSM_PROJECT}/{repository}.git"
     with tempfile.TemporaryDirectory() as tmp:
-        repo = porcelain.clone(
-            git_url,
-            tmp,
-            depth=1,
-            username="oauth2",
-            password=token,
-            outstream=io.BytesIO(),
-            errstream=io.BytesIO(),
-        )
+        # Clone existing agent/* branch if present (preserves prior commits across self-heal iterations),
+        # otherwise clone default branch `main` and create `branch_name`.
+        cloned_existing_branch = False
         try:
-            porcelain.branch_create(repo, branch_name.encode("utf-8"), force=True)
-            porcelain.checkout(repo, branch_name.encode("utf-8"))
+            repo = porcelain.clone(
+                git_url,
+                tmp,
+                branch=branch_name.encode("utf-8"),
+                depth=1,
+                username="oauth2",
+                password=token,
+                outstream=io.BytesIO(),
+                errstream=io.BytesIO(),
+            )
+            cloned_existing_branch = True
+        except Exception:
+            repo = porcelain.clone(
+                git_url,
+                tmp,
+                depth=1,
+                username="oauth2",
+                password=token,
+                outstream=io.BytesIO(),
+                errstream=io.BytesIO(),
+            )
+        try:
+            if not cloned_existing_branch:
+                porcelain.branch_create(repo, branch_name.encode("utf-8"), force=True)
+                porcelain.checkout(repo, branch_name.encode("utf-8"))
             written_paths: list[str] = []
             for rel_path, content in files.items():
                 dest = Path(tmp) / rel_path
@@ -346,7 +422,6 @@ def push_agent_branch_commit(
                 dest.write_text(content, encoding="utf-8")
                 written_paths.append(str(dest))
             porcelain.add(repo, paths=written_paths)
-            author = b"Neon Agent Coder <agent-coder@zy-af-factory-prod.iam.gserviceaccount.com>"
             commit_sha = porcelain.commit(
                 repo,
                 message=commit_message.strip().encode("utf-8"),
@@ -358,7 +433,7 @@ def push_agent_branch_commit(
                 repo,
                 git_url,
                 refspecs=[refspec],
-                force=True,
+                force=not cloned_existing_branch,
                 username="oauth2",
                 password=token,
                 outstream=io.BytesIO(),
@@ -374,8 +449,60 @@ def push_agent_branch_commit(
         "repository": repository,
         "branch": branch_name,
         "commit_sha": commit_sha,
+        "scope": scope,
         "files_updated": sorted(files.keys()),
     }
+
+
+def push_agent_branch_commit(
+    repository: str,
+    branch_name: str,
+    files: dict[str, str],
+    commit_message: str,
+) -> dict[str, Any]:
+    """Commit production/config file updates (never `tests/**`) to a scoped `agent/*` branch.
+
+    Enforces role separation: Neon implements production code while Goldfish Hydrogen authors
+    independent spec-driven tests so Neon can never soften assertions during self-heal retries.
+
+    Args:
+        repository: Target SSM repository name ('app', 'sandbox', or 'agent-factory').
+        branch_name: Scoped agent branch name matching `agent/<issue>-<slug>` (never `main`).
+        files: Mapping of repo-relative non-test file paths to full UTF-8 file contents.
+        commit_message: Clear Conventional Commit message.
+    """
+    return _push_scoped_branch_commit(
+        repository=repository,
+        branch_name=branch_name,
+        files=files,
+        commit_message=commit_message,
+        scope="src",
+        author=b"Neon Agent Coder <agent-coder@zy-af-factory-prod.iam.gserviceaccount.com>",
+    )
+
+
+def push_goldfish_test_commit(
+    repository: str,
+    branch_name: str,
+    files: dict[str, str],
+    commit_message: str,
+) -> dict[str, Any]:
+    """Commit independent black-box unit tests (`tests/**` ONLY) onto an `agent/*` branch.
+
+    Args:
+        repository: Target SSM repository name ('app', 'sandbox', or 'agent-factory').
+        branch_name: Scoped agent branch name matching `agent/<issue>-<slug>`.
+        files: Mapping of repo-relative test paths (`tests/...`) to full UTF-8 contents.
+        commit_message: Clear Conventional Commit message.
+    """
+    return _push_scoped_branch_commit(
+        repository=repository,
+        branch_name=branch_name,
+        files=files,
+        commit_message=commit_message,
+        scope="tests",
+        author=b"Hydrogen Goldfish Tester <agent-tester@zy-af-factory-prod.iam.gserviceaccount.com>",
+    )
 
 
 def create_ssm_pull_request(
@@ -402,7 +529,6 @@ def create_ssm_pull_request(
     if not linked:
         return {"error": "PR body must reference at least one issue via 'Fixes: #<number>'."}
 
-    import time
     import requests
 
     headers = {**_adc_headers(), "Content-Type": "application/json"}
@@ -506,8 +632,6 @@ def check_staging_readiness(
     import requests
 
     auth_req = google.auth.transport.requests.Request()
-    # Cloud Run tagged preview URLs (https://<tag>---<svc>.run.app) validate OIDC audience
-    # against the canonical base service URL (https://<svc>.run.app).
     host = parsed.hostname
     audience = f"https://{host.split('---', 1)[1]}" if "---" in host else base
     id_token = google.oauth2.id_token.fetch_id_token(auth_req, audience)
@@ -521,4 +645,306 @@ def check_staging_readiness(
         "url": target,
         "status_code": resp.status_code,
         "body": resp.text[:400],
+    }
+
+
+def trigger_pr_verification(
+    pr_number: int,
+    repository: str = "app",
+    verify_path: str = "/readyz",
+    wait_seconds: int = 180,
+) -> dict[str, Any]:
+    """Run the private-pool Cloud Build PR verification (`unittest`, AI review, KMS 0%-traffic preview).
+
+    Enables real execution feedback inside `build_verify_loop`: returns pass/fail status and
+    recent Cloud Build failure logs so `neon_coder` can self-heal failing tests.
+
+    Args:
+        pr_number: Numeric SSM pull request ID to verify.
+        repository: Target SSM repository name ('app' or 'sandbox').
+        verify_path: HTTP endpoint path on the 0%-traffic preview to probe (defaults to '/readyz').
+        wait_seconds: Max seconds to wait for Cloud Build completion (default 180).
+    """
+    if repository not in {"app", "sandbox"}:
+        return {"error": f"Repository '{repository}' is not supported for PR preview verification."}
+    if pr_number < 1:
+        return {"error": "pr_number must be >= 1."}
+    if not verify_path.startswith("/") or ".." in verify_path or any(c.isspace() for c in verify_path):
+        return {"error": "verify_path must start with '/' and contain no traversal or whitespace."}
+
+    import requests
+
+    build_body = {
+        "serviceAccount": CB_SERVICE_ACCOUNT,
+        "options": {
+            "logging": "CLOUD_LOGGING_ONLY",
+            "pool": {"name": CB_WORKER_POOL},
+        },
+        "steps": [
+            {
+                "id": "fetch-and-verify-pr",
+                "name": "gcr.io/cloud-builders/gcloud",
+                "entrypoint": "bash",
+                "args": [
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    (
+                        f'TOKEN=$(gcloud auth print-access-token)\n'
+                        f'python3 - "$TOKEN" "{SSM_PROJECT}" "{SSM_REGION}" "{repository}" "{pr_number}" <<\'PY\'\n'
+                        'import json, re, sys, urllib.request\n'
+                        'token, proj, reg, repo, pr_num = sys.argv[1:6]\n'
+                        'url = f"https://securesourcemanager.googleapis.com/v1/projects/{proj}/locations/{reg}/repositories/{repo}/pullRequests/{pr_num}"\n'
+                        'req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})\n'
+                        'with urllib.request.urlopen(req, timeout=20) as resp:\n'
+                        '    pr = json.loads(resp.read().decode())\n'
+                        'head_ref = pr.get("head", {}).get("ref", "")\n'
+                        'body = pr.get("body", "")\n'
+                        'if not re.match(r"^(agent|feat)/[a-z0-9][a-z0-9._-]{1,62}$", head_ref):\n'
+                        '    sys.exit(f"FAIL: invalid head branch {head_ref}")\n'
+                        'if not re.search(r"\\bFixes:\\s*#\\d+\\b", body, re.IGNORECASE):\n'
+                        '    sys.exit("FAIL: PR body missing Fixes: #<issue>")\n'
+                        'open("/workspace/head_ref.txt", "w").write(head_ref)\n'
+                        'print("PASS: guardrails verified for", head_ref)\n'
+                        'PY\n'
+                        'HEAD_REF=$(cat /workspace/head_ref.txt)\n'
+                        'GIT_TOKEN=$(gcloud auth print-access-token --impersonate-service-account=ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com 2>/dev/null || echo "$TOKEN")\n'
+                        'git -c credential.helper= -c "credential.helper=!f() { echo username=oauth2; echo password=$GIT_TOKEN; }; f" '
+                        f'clone --branch "$HEAD_REF" "https://{SSM_GIT_HOST}/{SSM_PROJECT}/{repository}.git" /workspace/pr-src\n'
+                        'cd /workspace/pr-src && git rev-parse --short HEAD > /workspace/head_sha.txt'
+                    ),
+                ],
+            },
+            {
+                "id": "run-unit-tests",
+                "name": "python:3.12-slim",
+                "dir": "/workspace/pr-src",
+                "entrypoint": "bash",
+                "args": [
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    "pip install --no-cache-dir -q -r requirements.txt && python -m unittest discover -s tests -v",
+                ],
+            },
+            {
+                "id": "build-attest-and-preview",
+                "name": "gcr.io/cloud-builders/docker",
+                "dir": "/workspace/pr-src",
+                "entrypoint": "bash",
+                "args": [
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    (
+                        f'HEAD_SHA=$(cat /workspace/head_sha.txt)\n'
+                        f'TAG="{ARTIFACT_REPO}/app:pr-{pr_number}-$HEAD_SHA"\n'
+                        'echo "$TAG" > /workspace/preview_tag.txt\n'
+                        'docker build -t "$TAG" . && docker push "$TAG"'
+                    ),
+                ],
+            },
+            {
+                "id": "attest-and-probe-preview",
+                "name": "gcr.io/cloud-builders/gcloud",
+                "entrypoint": "bash",
+                "args": [
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    (
+                        'TAG=$(cat /workspace/preview_tag.txt)\n'
+                        'HEAD_SHA=$(cat /workspace/head_sha.txt)\n'
+                        f'DIGEST=$(gcloud artifacts docker images describe "$TAG" --project="{SSM_PROJECT}" --format="value(image_summary.digest)")\n'
+                        f'IMAGE_DIGEST="{ARTIFACT_REPO}/app@$DIGEST"\n'
+                        f'gcloud beta container binauthz attestations sign-and-create --project="{SSM_PROJECT}" --artifact-url="$IMAGE_DIGEST" --attestor="{BINAUTHZ_ATTESTOR}" --keyversion="{KMS_KEY_VERSION}"\n'
+                        f'PREVIEW_TAG="pr-{pr_number}"\n'
+                        f'gcloud run deploy "{STAGING_SERVICE}" --project="{STAGING_PROJECT}" --region="{SSM_REGION}" --image="$IMAGE_DIGEST" --no-traffic --tag="$PREVIEW_TAG" --set-env-vars="APP_ENV=preview-$PREVIEW_TAG,BUILD_SHA=$HEAD_SHA" --quiet\n'
+                        f'BASE_URL=$(gcloud run services describe "{STAGING_SERVICE}" --project="{STAGING_PROJECT}" --region="{SSM_REGION}" --format="value(status.url)")\n'
+                        f'PREVIEW_URL="https://$PREVIEW_TAG---${{BASE_URL#https://}}"\n'
+                        'ID_TOKEN=$(gcloud auth print-identity-token --audiences="$BASE_URL")\n'
+                        f'python3 - "$ID_TOKEN" "$PREVIEW_URL" "{verify_path}" <<\'PY\'\n'
+                        'import sys, urllib.request\n'
+                        'tok, purl, vpath = sys.argv[1:4]\n'
+                        'for p in ("/readyz", vpath):\n'
+                        '    req = urllib.request.Request(f"{purl}{p}", headers={"Authorization": f"Bearer {tok}"})\n'
+                        '    with urllib.request.urlopen(req, timeout=20) as r:\n'
+                        '        print("PROBE_OK", p, r.status, r.read().decode().strip())\n'
+                        'PY'
+                    ),
+                ],
+            },
+        ],
+    }
+
+    create_url = f"https://cloudbuild.googleapis.com/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}/builds"
+    resp = requests.post(
+        create_url,
+        headers={**_adc_headers(), "Content-Type": "application/json"},
+        json=build_body,
+        timeout=30,
+    )
+    if resp.status_code >= 300:
+        return {"status_code": resp.status_code, "error": resp.text[:500]}
+
+    op = resp.json()
+    build_meta = op.get("metadata", {}).get("build", {})
+    build_id = build_meta.get("id", "")
+    log_url = build_meta.get("logUrl", "")
+    if not build_id:
+        return {"status": "SUBMITTED", "operation": op.get("name"), "log_url": log_url}
+
+    poll_url = f"https://cloudbuild.googleapis.com/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}/builds/{build_id}"
+    deadline = time.time() + max(30, min(wait_seconds, 240))
+    status = "WORKING"
+    while time.time() < deadline:
+        time.sleep(5)
+        b_resp = requests.get(poll_url, headers=_adc_headers(), timeout=15)
+        if b_resp.status_code < 300:
+            b_data = b_resp.json()
+            status = b_data.get("status", status)
+            if status in {"SUCCESS", "FAILURE", "INTERNAL_ERROR", "TIMEOUT", "CANCELLED"}:
+                break
+
+    log_tail = ""
+    if status != "SUCCESS":
+        try:
+            log_resp = requests.post(
+                "https://logging.googleapis.com/v2/entries:list",
+                headers={**_adc_headers(), "Content-Type": "application/json"},
+                json={
+                    "resourceNames": [f"projects/{SSM_PROJECT}"],
+                    "filter": f'resource.type="build" AND resource.labels.build_id="{build_id}"',
+                    "orderBy": "timestamp desc",
+                    "pageSize": 25,
+                },
+                timeout=15,
+            )
+            if log_resp.status_code < 300:
+                entries = log_resp.json().get("entries", [])
+                lines = [e.get("textPayload", "").strip() for e in reversed(entries) if e.get("textPayload")]
+                log_tail = "\n".join(lines)[-2000:]
+        except Exception:
+            pass
+
+    return {
+        "status": status,
+        "build_id": build_id,
+        "log_url": log_url,
+        "pr_number": pr_number,
+        "repository": repository,
+        "verify_path": verify_path,
+        "failure_log_tail": log_tail if status != "SUCCESS" else None,
+    }
+
+
+def _fs_str(fields: dict[str, Any], key: str) -> str | None:
+    val = fields.get(key) or {}
+    return val.get("stringValue")
+
+
+def get_factory_status(repository: str = "app") -> dict[str, Any]:
+    """Read-only snapshot of Agent Factory queue depth, active/recent Firestore leases, and blocked runs.
+
+    Args:
+        repository: Target SSM repository name ('app', 'sandbox', or 'agent-factory').
+    """
+    if repository not in ALLOWED_REPOS:
+        return {"error": f"Repository '{repository}' is not allowed."}
+    import requests
+
+    headers = _adc_headers()
+    issues_data = list_ssm_issues(repository)
+    prs_data = list_ssm_pull_requests(repository)
+    open_issues = [
+        {"name": i.get("name"), "title": i.get("title")}
+        for i in issues_data.get("issues", [])
+        if i.get("state") == "OPEN"
+    ]
+    open_prs = [
+        {"name": p.get("name"), "title": p.get("title"), "head": (p.get("head") or {}).get("ref")}
+        for p in prs_data.get("pullRequests", [])
+        if p.get("state") == "OPEN"
+    ]
+
+    leases: list[dict[str, Any]] = []
+    lease_err: str | None = None
+    try:
+        fs_url = (
+            f"https://firestore.googleapis.com/v1/projects/{FACTORY_PROJECT}"
+            "/databases/(default)/documents/agent_leases?pageSize=25"
+        )
+        fs_resp = requests.get(fs_url, headers=headers, timeout=15)
+        if fs_resp.status_code < 300:
+            for doc in fs_resp.json().get("documents", []):
+                fields = doc.get("fields", {})
+                leases.append(
+                    {
+                        "id": doc.get("name", "").rsplit("/", 1)[-1],
+                        "run_id": _fs_str(fields, "run_id"),
+                        "status": _fs_str(fields, "status"),
+                        "actor": _fs_str(fields, "actor"),
+                        "trigger": _fs_str(fields, "trigger"),
+                    }
+                )
+        else:
+            lease_err = f"HTTP {fs_resp.status_code}: {fs_resp.text[:200]}"
+    except Exception as exc:
+        lease_err = str(exc)
+
+    return {
+        "repository": repository,
+        "open_issues_count": len(open_issues),
+        "open_issues": open_issues,
+        "open_prs_count": len(open_prs),
+        "open_prs": open_prs,
+        "active_leases": [l for l in leases if l.get("status") == "IN_PROGRESS"],
+        "failed_or_blocked_leases": [l for l in leases if l.get("status") in {"FAILED", "BLOCKED"}],
+        "recent_leases": leases,
+        "firestore_error": lease_err,
+    }
+
+
+def list_container_vulnerabilities(max_results: int = 20) -> dict[str, Any]:
+    """Read-only Artifact Analysis / Container Analysis CVE scan summary for `zy-af-source-ci`.
+
+    Used by CodeMender to identify fixable vulnerabilities and plan scoped `agent/sec-*` fix PRs.
+
+    Args:
+        max_results: Maximum vulnerability occurrences to inspect (1..50).
+    """
+    import requests
+
+    limit = max(1, min(int(max_results), 50))
+    url = f"https://containeranalysis.googleapis.com/v1/projects/{SSM_PROJECT}/occurrences"
+    resp = requests.get(
+        url,
+        headers=_adc_headers(),
+        params={"filter": 'kind="VULNERABILITY"', "pageSize": limit},
+        timeout=20,
+    )
+    if resp.status_code >= 300:
+        return {"status_code": resp.status_code, "error": resp.text[:400]}
+
+    occurrences = resp.json().get("occurrences", [])
+    severity_counts: dict[str, int] = {}
+    findings: list[dict[str, Any]] = []
+    for occ in occurrences:
+        vuln = occ.get("vulnerability") or {}
+        sev = vuln.get("effectiveSeverity") or vuln.get("severity") or "UNKNOWN"
+        severity_counts[sev] = severity_counts.get(sev, 0) + 1
+        findings.append(
+            {
+                "resource_uri": occ.get("resourceUri"),
+                "severity": sev,
+                "cvss_score": vuln.get("cvssScore"),
+                "fix_available": vuln.get("fixAvailable"),
+                "short_description": (vuln.get("shortDescription") or "")[:160],
+            }
+        )
+    return {
+        "project": SSM_PROJECT,
+        "total_scanned_occurrences": len(occurrences),
+        "severity_counts": severity_counts,
+        "findings": findings[:15],
     }

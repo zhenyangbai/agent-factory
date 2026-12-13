@@ -3,14 +3,19 @@ from agents.factory.tools import (
     check_staging_readiness,
     create_ssm_pull_request,
     extract_linked_issues,
+    get_factory_status,
     get_ssm_issue,
+    is_test_file_path,
     list_ssm_files,
     list_ssm_issues,
     list_ssm_pull_requests,
     post_ssm_pr_comment,
     push_agent_branch_commit,
+    push_goldfish_test_commit,
     read_ssm_file,
+    trigger_pr_verification,
     validate_agent_branch,
+    validate_path_scope,
     validate_repo_relative_path,
 )
 
@@ -107,3 +112,29 @@ def test_check_staging_readiness_rejects_non_cloud_run_urls_and_bad_paths():
     assert "error" in check_staging_readiness("https://agent-factory-app.run.app/admin")
     assert "error" in check_staging_readiness("https://agent-factory-app.run.app", "readyz")
     assert "error" in check_staging_readiness("https://agent-factory-app.run.app", "/../etc/passwd")
+
+
+def test_role_separation_blocks_assertion_softening():
+    assert is_test_file_path("tests/test_smoke.py") is True
+    assert is_test_file_path("test_barista.py") is True
+    assert is_test_file_path("src/main.py") is False
+
+    assert validate_path_scope("src/main.py", "src") is True
+    assert validate_path_scope("tests/test_smoke.py", "src") is False
+    assert validate_path_scope("tests/test_smoke.py", "tests") is True
+    assert validate_path_scope("src/main.py", "tests") is False
+
+    # Neon MUST be blocked from modifying or softening tests/**
+    neon_res = push_agent_branch_commit("app", "agent/9-fix", {"tests/test_smoke.py": "pass"}, "try soften")
+    assert "Assertion-softening guardrail" in neon_res["error"]
+
+    # Goldfish Hydrogen MUST be blocked from editing production src/**
+    hydro_res = push_goldfish_test_commit("app", "agent/9-fix", {"src/main.py": "pass"}, "bad edit")
+    assert "Role-separation guardrail" in hydro_res["error"]
+
+
+def test_trigger_pr_verification_and_status_validate_inputs():
+    assert "error" in trigger_pr_verification(0, "app")
+    assert "error" in trigger_pr_verification(5, "agent-factory")
+    assert "error" in trigger_pr_verification(5, "app", "bad-path")
+    assert "error" in get_factory_status("evil-repo")

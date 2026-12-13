@@ -520,3 +520,84 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
         "results": results,
         "git_snapshot": snapshot,
     }
+
+
+class ConvertGDocRequest(BaseModel):
+    doc_id: str = Field(..., min_length=5, description="Google Docs file ID (from docs.google.com/document/d/<ID>)")
+    dry_run: bool = False
+
+
+@app.post("/convert-gdoc")
+async def convert_google_doc(req: ConvertGDocRequest) -> dict[str, Any]:
+    """Verify native Google Docs Approvals via Drive v3 API, export Markdown, and upsert SSM issues.
+
+    Enforces Human Gate 1 directly against Google Workspace (never trusts free-text markers).
+    Share the Google Doc read-only with `brd-converter@zy-af-factory-prod.iam.gserviceaccount.com`.
+    """
+    creds, _ = google.auth.default(
+        scopes=[
+            "https://www.googleapis.com/auth/cloud-platform",
+            "https://www.googleapis.com/auth/drive.readonly",
+        ]
+    )
+    creds.refresh(google.auth.transport.requests.Request())
+    drive_headers = {"Authorization": f"Bearer {creds.token}"}
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        # 1. Verify native Google Docs Approvals via Drive v3 API
+        approvals_url = f"https://www.googleapis.com/drive/v3/files/{req.doc_id}/approvals"
+        app_resp = await client.get(approvals_url, headers=drive_headers)
+        if app_resp.status_code >= 300:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to query Google Drive Approvals API (HTTP {app_resp.status_code}): {app_resp.text[:250]}",
+            )
+        approvals = app_resp.json().get("items", [])
+        approved_items = [a for a in approvals if str(a.get("status", "")).upper() == "APPROVED"]
+        if not approved_items:
+            raise HTTPException(
+                status_code=412,
+                detail="Human Gate 1 blocked: Google Doc has no native APPROVED status in Drive Approvals API.",
+            )
+        latest_approval = approved_items[-1]
+        approver_email = (
+            (latest_approval.get("reviewerResponses") or [{}])[0]
+            .get("reviewer", {})
+            .get("emailAddress")
+            or (latest_approval.get("initiator") or {}).get("emailAddress")
+            or "verified-gdoc-approver"
+        )
+
+        # 2. Fetch revision ID + export doc as Markdown
+        meta_resp = await client.get(
+            f"https://www.googleapis.com/drive/v3/files/{req.doc_id}",
+            headers=drive_headers,
+            params={"fields": "id,name,headRevisionId,version"},
+        )
+        rev_id = "v1"
+        if meta_resp.status_code < 300:
+            meta = meta_resp.json()
+            rev_id = str(meta.get("headRevisionId") or meta.get("version") or "v1")
+
+        exp_resp = await client.get(
+            f"https://www.googleapis.com/drive/v3/files/{req.doc_id}/export",
+            headers=drive_headers,
+            params={"mimeType": "text/markdown"},
+        )
+        if exp_resp.status_code >= 300:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to export Google Doc as Markdown (HTTP {exp_resp.status_code}): {exp_resp.text[:250]}",
+            )
+        markdown_body = exp_resp.text
+
+    return await convert_brd(
+        ConvertRequest(
+            doc_id=req.doc_id,
+            doc_revision_id=rev_id,
+            approval_state="APPROVED",
+            approver_email=approver_email,
+            markdown_body=markdown_body,
+            dry_run=req.dry_run,
+        )
+    )

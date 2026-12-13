@@ -1,54 +1,117 @@
-# Template Cloud Build release pipeline for the `app` repository (open via PR to `app/main`).
-# Builds signed image -> creates KMS Binary Authorization attestation -> triggers Cloud Deploy
-# release on `app-release-pipeline` (staging canary -> Human Gate 4 -> prod canary).
+# Cloud Build release pipeline for the `app` repository (triggered on merge to `app/main`).
+# Builds signed image -> creates KMS Binary Authorization attestation -> prunes stale pr-* preview tags
+# -> triggers Cloud Deploy release on `app-release-pipeline` (staging canary -> Human Gate 4 -> prod canary).
+serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
 options:
   logging: CLOUD_LOGGING_ONLY
   pool:
-    name: projects/zy-af-source-ci/locations/us-central1/workerPools/agent-factory-pool
+    name: projects/318718856826/locations/us-central1/workerPools/agent-factory-pool
 
 substitutions:
+  _SSM_PROJECT: zy-af-source-ci
+  _SSM_REPO: app
+  _SSM_GIT_HOST: agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev
   _ARTIFACT_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/app-images
   _KMS_KEY_VERSION: projects/zy-af-source-ci/locations/us-central1/keyRings/binauthz-ring/cryptoKeys/build-attestor-key/cryptoKeyVersions/1
   _ATTESTOR: projects/zy-af-source-ci/attestors/build-attestor
   _DEPLOY_PROJECT: zy-af-app-staging
   _DEPLOY_REGION: us-central1
   _DEPLOY_PIPELINE: app-release-pipeline
+  _STAGING_SERVICE: agent-factory-app
 
 steps:
-  - id: build-image
-    name: gcr.io/cloud-builders/docker
-    args:
-      - build
-      - -t
-      - ${_ARTIFACT_REPO}/app:${SHORT_SHA}
-      - .
-
-  - id: push-image
-    name: gcr.io/cloud-builders/docker
-    args:
-      - push
-      - ${_ARTIFACT_REPO}/app:${SHORT_SHA}
-
-  - id: attest-image
-    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+  - id: checkout-main
+    name: gcr.io/cloud-builders/gcloud
     entrypoint: bash
     args:
       - -euo
       - pipefail
       - -c
       - |
-        DIGEST=$$(gcloud artifacts docker images describe "${_ARTIFACT_REPO}/app:${SHORT_SHA}" \
-          --project=zy-af-source-ci --format='value(image_summary.digest)')
+        if [ -f /workspace/Dockerfile ]; then
+          cp -r /workspace /tmp/src_copy && mv /tmp/src_copy /workspace/app-src || true
+        fi
+        if [ ! -f /workspace/app-src/Dockerfile ]; then
+          GIT_TOKEN=$$(gcloud auth print-access-token \
+            --impersonate-service-account=ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com)
+          git -c credential.helper= \
+            -c "credential.helper=!f() { echo username=oauth2; echo password=$$GIT_TOKEN; }; f" \
+            clone --depth=1 --branch main \
+            "https://${_SSM_GIT_HOST}/${_SSM_PROJECT}/${_SSM_REPO}.git" /workspace/app-src
+        fi
+        cd /workspace/app-src
+        git rev-parse --short HEAD > /workspace/main_sha.txt
+        echo "MAIN_SHA=$$(cat /workspace/main_sha.txt)"
+
+  - id: run-unit-tests
+    name: python:3.12-slim
+    dir: /workspace/app-src
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        pip install --no-cache-dir -q -r requirements.txt
+        python -m unittest discover -s tests -v
+
+  - id: build-and-push-image
+    name: gcr.io/cloud-builders/docker
+    dir: /workspace/app-src
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        MAIN_SHA=$$(cat /workspace/main_sha.txt)
+        TAG="${_ARTIFACT_REPO}/app:$$MAIN_SHA"
+        echo "$$TAG" > /workspace/image_tag.txt
+        docker build -t "$$TAG" .
+        docker push "$$TAG"
+
+  - id: attest-image
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TAG=$$(cat /workspace/image_tag.txt)
+        DIGEST=$$(gcloud artifacts docker images describe "$$TAG" \
+          --project="${_SSM_PROJECT}" --format='value(image_summary.digest)')
         IMAGE_DIGEST="${_ARTIFACT_REPO}/app@$$DIGEST"
         echo "$$IMAGE_DIGEST" > /workspace/image_digest.txt
         gcloud beta container binauthz attestations sign-and-create \
-          --project=zy-af-source-ci \
+          --project="${_SSM_PROJECT}" \
           --artifact-url="$$IMAGE_DIGEST" \
           --attestor="${_ATTESTOR}" \
           --keyversion="${_KMS_KEY_VERSION}"
 
+  - id: prune-stale-preview-tags
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        TAGS=$$(gcloud run services describe "${_STAGING_SERVICE}" \
+          --project="${_DEPLOY_PROJECT}" --region="${_DEPLOY_REGION}" \
+          --format=json | python3 -c "import json,sys; d=json.load(sys.stdin); print(','.join(t['tag'] for t in d.get('status',{}).get('traffic',[]) if (t.get('tag') or '').startswith('pr-')))")
+        if [ -n "$$TAGS" ]; then
+          echo "Pruning stale preview tags: $$TAGS"
+          gcloud run services update-traffic "${_STAGING_SERVICE}" \
+            --project="${_DEPLOY_PROJECT}" --region="${_DEPLOY_REGION}" \
+            --remove-tags="$$TAGS" --quiet
+        else
+          echo "No stale pr-* preview tags to prune."
+        fi
+
   - id: create-cloud-deploy-release
-    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    name: gcr.io/cloud-builders/gcloud
+    dir: /workspace/app-src
     entrypoint: bash
     args:
       - -euo
@@ -56,7 +119,10 @@ steps:
       - -c
       - |
         IMAGE_DIGEST=$$(cat /workspace/image_digest.txt)
-        gcloud deploy releases create "rel-${SHORT_SHA}" \
+        MAIN_SHA=$$(cat /workspace/main_sha.txt)
+        sed -i "s/value: \"2d27612\"/value: \"$$MAIN_SHA\"/g; s/value: \"dev\"/value: \"$$MAIN_SHA\"/g" deploy/staging-service.yaml deploy/prod-service.yaml || true
+        REL_ID="rel-$$MAIN_SHA-$$(date +%H%M)"
+        gcloud deploy releases create "$$REL_ID" \
           --project="${_DEPLOY_PROJECT}" \
           --region="${_DEPLOY_REGION}" \
           --delivery-pipeline="${_DEPLOY_PIPELINE}" \

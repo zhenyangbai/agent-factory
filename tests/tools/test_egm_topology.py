@@ -20,6 +20,8 @@ def test_hybrid_neon_router_and_deterministic_egm_topology():
     assert root_agent.model.model == "gemini-4-neon"
     assert [a.name for a in root_agent.sub_agents] == [
         "egm_sdlc_pipeline",
+        "factory_status_agent",
+        "codemender_agent",
         "quick_planner",
         "quick_tester",
     ]

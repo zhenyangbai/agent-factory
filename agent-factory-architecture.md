@@ -110,8 +110,10 @@ flowchart LR
   - Dev runtime (`zy-af-factory-dev`, SA `factory-dev-coder`): `projects/941930897449/locations/us-central1/reasoningEngines/1312808912105242624`
 - **Factory Cloud Run Services (`zy-af-factory-prod`, `us-central1`, `--no-allow-unauthenticated`)**:
   - `dispatcher`: `https://dispatcher-2og4mixpkq-uc.a.run.app` (wired to prod Agent Engine + Firestore `agent_leases` + Cloud Scheduler `dispatcher-poll-5m`)
-  - `brd-converter`: `https://brd-converter-2og4mixpkq-uc.a.run.app`
+  - `brd-converter`: `https://brd-converter-2og4mixpkq-uc.a.run.app` (`/convert` + `/convert-gdoc` native Google Docs Approvals API)
   - `ssm-mcp`: `https://ssm-mcp-2og4mixpkq-uc.a.run.app`
+- **Staging Verification Agent (`zy-af-app-staging`, `us-central1`, KMS Binary Auth attested, read-only)**:
+  - `verification-agent`: `https://verification-agent-62gaye26jq-uc.a.run.app` (`/readyz` + `/verify` fail-closed SLO Promote / Rollback recommender; zero roles in `zy-af-app-prod`)
 
 | Logical Zone | Live GCP Project ID | Project Number |
 | --- | --- | --- |
@@ -137,7 +139,8 @@ On **Vertex AI Agent Engine** (Agent Runtime), the factory uses a **Hybrid Neon 
 - **Stage 1 — Elephant Planner (`carbon_planner`, `gemini-4-carbon`)**: holds full issue + repo context (`get_ssm_issue`, `read_ssm_file`) and drafts `implementation_plan`.
 - **Stage 2 — Goldfish Spec Review (`ParallelAgent`, `include_contents="none"`)**: two fresh-context reviewers with **zero prior conversation history** audit `{implementation_plan}` in parallel to eliminate sunk-cost bias—`goldfish_design_critic` (`gemini-4-neon`, security & architecture) and `goldfish_readiness_auditor` (`gemini-4-hydrogen`, branch/file/test/issue-link ambiguity).
 - **Stage 3 — Elephant Plan Refiner (`plan_refiner`, `gemini-4-neon`)**: resolves all Goldfish findings into `approved_spec` before a single line of code is written.
-- **Stage 4 — Runtime-Bounded Self-Heal Loop (`LoopAgent`, `max_iterations=3`)**: **Elephant Coder (`neon_coder`, `gemini-4-neon`)** commits code + tests to an `agent/*` branch and opens a `Fixes: #N` SSM PR, then **Goldfish Tester (`hydrogen_tester`, `gemini-4-hydrogen`, `include_contents="none"`)** verifies the PR and staging/preview `/readyz` with fresh eyes—exiting via `approve_and_exit_loop` on pass, or feeding structured failure evidence back to Neon (after 3 failed iterations, recommending `agent-blocked`).
+- **Stage 4 — Runtime-Bounded Self-Heal Loop (`LoopAgent`, `max_iterations=3`)**: strict role separation prevents assertion softening ("grading your own homework")—**Elephant Coder (`neon_coder`, `gemini-4-neon`)** may only commit `src/**` (never `tests/**`) to `agent/*` and open a `Fixes: #N` SSM PR, while **Goldfish Tester (`hydrogen_tester`, `gemini-4-hydrogen`, `include_contents="none"`)** authors independent spec-driven tests under `tests/**` (`push_goldfish_test_commit`), triggers real private-pool CI (`trigger_pr_verification`), and calls `approve_and_exit_loop` on pass—or returns exact failure tracebacks for Neon's next iteration (after 3 failed iterations, recommending `agent-blocked`).
+- **Governance & Security Specialists**: Hybrid Neon Router also dispatches read-only status queries to **`factory_status_agent`** (Firestore leases + SSM queue depth) and Artifact Analysis CVE audits / scoped `agent/sec-*` remediation PRs to **`codemender_agent`**.
 - **Interactive Spec-Driven Dev (Workstation / Antigravity)**: engineers can also run `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, and `/egm:egm-drift-report` locally before Human Gate 1/2 to keep checked-in design specs (`docs/designs/`) aligned with source code.
 - A separate read-only **Factory status agent** queries SSM through the MCP server to report queue depth, active leases, and blocked issues.
 
