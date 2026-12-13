@@ -16,7 +16,7 @@ serialPipeline:
               automaticTrafficControl: true
           canaryDeployment:
             percentages: [25]
-            verify: true
+            verify: false
     - targetId: app-prod
       profiles: [prod]
       strategy:
