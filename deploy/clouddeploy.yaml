@@ -50,4 +50,4 @@ run:
   location: projects/zy-af-app-prod/locations/us-central1
 executionConfigs:
   - usages: [RENDER, DEPLOY]
-    serviceAccount: clouddeploy-prod-exec@zy-af-app-prod.iam.gserviceaccount.com
+    serviceAccount: clouddeploy-prod-exec@zy-af-app-staging.iam.gserviceaccount.com

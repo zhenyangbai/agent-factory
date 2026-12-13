@@ -37,13 +37,13 @@ steps:
       - pipefail
       - -c
       - |
-        DIGEST=$(gcloud artifacts docker images describe "${_ARTIFACT_REPO}/app:${SHORT_SHA}" \
+        DIGEST=$$(gcloud artifacts docker images describe "${_ARTIFACT_REPO}/app:${SHORT_SHA}" \
           --project=zy-af-source-ci --format='value(image_summary.digest)')
-        IMAGE_DIGEST="${_ARTIFACT_REPO}/app@${DIGEST}"
-        echo "$IMAGE_DIGEST" > /workspace/image_digest.txt
+        IMAGE_DIGEST="${_ARTIFACT_REPO}/app@$$DIGEST"
+        echo "$$IMAGE_DIGEST" > /workspace/image_digest.txt
         gcloud beta container binauthz attestations sign-and-create \
           --project=zy-af-source-ci \
-          --artifact-url="$IMAGE_DIGEST" \
+          --artifact-url="$$IMAGE_DIGEST" \
           --attestor="${_ATTESTOR}" \
           --keyversion="${_KMS_KEY_VERSION}"
 
@@ -55,9 +55,9 @@ steps:
       - pipefail
       - -c
       - |
-        IMAGE_DIGEST=$(cat /workspace/image_digest.txt)
+        IMAGE_DIGEST=$$(cat /workspace/image_digest.txt)
         gcloud deploy releases create "rel-${SHORT_SHA}" \
           --project="${_DEPLOY_PROJECT}" \
           --region="${_DEPLOY_REGION}" \
           --delivery-pipeline="${_DEPLOY_PIPELINE}" \
-          --images="app=${IMAGE_DIGEST}"
+          --images="app=$$IMAGE_DIGEST"
