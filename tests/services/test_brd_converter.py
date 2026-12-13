@@ -115,6 +115,14 @@ def ssm_env(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, FakeSSMServer]
     return TestClient(brd_converter.app), fake
 
 
+def test_health_endpoints_return_ok(ssm_env: tuple[TestClient, FakeSSMServer]):
+    client, _ = ssm_env
+    for path in ("/health", "/healthz"):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "ok"
+
+
 def test_rejects_unapproved_brd(ssm_env: tuple[TestClient, FakeSSMServer]):
     client, _ = ssm_env
     resp = client.post(
