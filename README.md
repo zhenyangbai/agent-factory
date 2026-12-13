@@ -33,6 +33,7 @@ See [`agent-factory-architecture.md`](./agent-factory-architecture.md) for the f
 
 | Project | Role | Key Services |
 |---|---|---|
+| **`zysobi`** | Gemini Enterprise & Agents | **Gemini Enterprise** (`global-gemini-enterprise`, Discovery Engine + Vertex AI) hosting the user-facing Gemini agents (Gemini BRD Assistant, BRD-to-Issues Agent, Factory Status interface) |
 | **`zy-af-factory-prod`** | Production Agent Factory | BRD → Issues Converter (Cloud Run), Dispatcher (5m poll + `/agent` webhook, atomic leases), Vertex AI Agent Engine (`Carbon`, `Neon`, `Hydrogen`, Status Agent), SSM MCP Server, CodeMender |
 | **`zy-af-factory-dev`** | Isolated Developer Sandbox | Cloud Workstations (SSH via IAP tunnel + Antigravity 2.0), `adk web` personal sandbox repos, `factory-dev-coder` SA |
 | **`zy-af-source-ci`** | Source & Private CI | Secure Source Manager (`agent-factory-ssm`), Cloud Build Private Pool (tests, trusted-base `agy -p` AI review, `Fixes: #N`), Artifact Registry, Binary Authorization |

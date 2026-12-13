@@ -17,8 +17,8 @@ Agents can create issues, branches, pull requests, and preview deployments. Ever
 
 ```mermaid
 flowchart LR
-    subgraph Workspace["Google Workspace"]
-        BRD["Google Doc BRD (Gemini BRD Assistant)"]
+    subgraph Workspace["Google Workspace & Gemini Enterprise (zysobi)"]
+        BRD["Google Doc BRD (Gemini BRD Assistant in zysobi)"]
         Gate1{{"Human Gate 1: Native Doc Approval"}}
         BRD --> Gate1
     end
@@ -98,6 +98,7 @@ flowchart LR
 
 - **Organization**: `organizations/807229636956` (`zhenyangbai.altostrat.com`)
 - **Folder**: `agent-factory` (`folders/341199375947`)
+- **Gemini Enterprise (`zysobi`, `global`)**: Engine `projects/277755707456/locations/global/collections/default_collection/engines/global-gemini-enterprise` (hosts user-facing Gemini agents, including the Gemini BRD Assistant and BRD-to-Issues trigger agent)
 - **Secure Source Manager (`zy-af-source-ci`, `us-central1`)**:
   - Instance: `agent-factory-ssm` — [Web UI](https://agent-factory-ssm-318718856826.us-central1.sourcemanager.dev)
   - `app`: `https://agent-factory-ssm-318718856826-git.us-central1.sourcemanager.dev/zy-af-source-ci/app.git` *(protected `main`: PR + 1 review & approval + resolved comments + linear history; only human admins hold `repoPullRequestApprover`)*
@@ -113,6 +114,7 @@ flowchart LR
 
 | Logical Zone | Live GCP Project ID | Project Number |
 | --- | --- | --- |
+| `gemini-agents` | `zysobi` | `277755707456` |
 | `factory-prod` | `zy-af-factory-prod` | `73939199114` |
 | `factory-dev` | `zy-af-factory-dev` | `941930897449` |
 | `source-ci` | `zy-af-source-ci` | `318718856826` |
@@ -173,6 +175,7 @@ Changes to the agents themselves ship through their own `agent-factory` reposito
 
 | Principal / Component | Live Service Account | Project | SSM Access | GCP / Tool Scope | Key Guardrail |
 | --- | --- | --- | --- | --- | --- |
+| **Gemini Agents (Gemini Enterprise)** | `global-gemini-enterprise` (Discovery Engine / Vertex AI) | `zysobi` | None direct (calls `brd-converter` / `ssm-mcp`) | Discovery Engine + Vertex AI (`aiplatform`) | User-facing Gemini agents; cannot write code or bypass Human Gate 1–4 |
 | **BRD → Issues Converter** | `brd-converter@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `logging.logWriter`; read-only Drive/Docs API | Verifies native Google Docs approval; idempotent by `REQ-NNN` |
 | **Dispatcher** | `dispatcher@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `datastore.user`, `aiplatform.user`, `logging.logWriter` | Enforces maintainer allowlist on `/agent`; atomic lease prevents duplicate runs |
 | **Carbon (Planner)** | `agent-planner@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `aiplatform.user` (`gemini-4-carbon`), `logging.logWriter` | Read-only code access; cannot push branches or open PRs |
