@@ -1,25 +1,52 @@
 # Native Secure Source Manager -> Cloud Build trigger definitions.
-# Evaluated from the repository default branch (main).
+# Evaluated automatically from the repository default branch (main).
+# Docs: https://cloud.google.com/secure-source-manager/docs/connect-cloud-build
+
 triggers:
   - name: factory-pr-verify
     project: zy-af-source-ci
     configFilePath: .cloudbuild/pr-verify.yaml
     eventType: pull_request
-    includedGitRefs:
-      - ^main$
+    includedGitRefs: ^(refs/heads/)?main$
     serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
-    substitutions:
-      _QUOTA_PROJECT: zy-af-app-staging
-      _REVIEW_MODEL: gemini-4-neon
+    disabled: false
 
   - name: factory-main-release
     project: zy-af-source-ci
     configFilePath: .cloudbuild/release-main.yaml
     eventType: push
-    includedGitRefs:
-      - ^main$
+    includedGitRefs: ^(refs/heads/)?main$
+    includedFiles: ^(agents|tests/tools)/.*
+    ignoredFiles: .*\.md$
     serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
-    substitutions:
-      _ARTIFACT_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/factory-images
-      _KMS_KEY_VERSION: projects/zy-af-source-ci/locations/us-central1/keyRings/binauthz-ring/cryptoKeys/build-attestor-key/cryptoKeyVersions/1
-      _ATTESTOR: projects/zy-af-source-ci/attestors/build-attestor
+    disabled: false
+
+  - name: deploy-brd-converter
+    project: zy-af-source-ci
+    configFilePath: .cloudbuild/deploy-brd-converter.yaml
+    eventType: push
+    includedGitRefs: ^(refs/heads/)?main$
+    includedFiles: ^(services/brd-converter/.*|tests/services/test_brd_converter\.py)$
+    ignoredFiles: .*\.md$
+    serviceAccount: projects/zy-af-source-ci/serviceAccounts/factory-cd-deployer@zy-af-source-ci.iam.gserviceaccount.com
+    disabled: false
+
+  - name: deploy-dispatcher
+    project: zy-af-source-ci
+    configFilePath: .cloudbuild/deploy-dispatcher.yaml
+    eventType: push
+    includedGitRefs: ^(refs/heads/)?main$
+    includedFiles: ^services/dispatcher/.*
+    ignoredFiles: .*\.md$
+    serviceAccount: projects/zy-af-source-ci/serviceAccounts/factory-cd-deployer@zy-af-source-ci.iam.gserviceaccount.com
+    disabled: false
+
+  - name: deploy-ssm-mcp
+    project: zy-af-source-ci
+    configFilePath: .cloudbuild/deploy-ssm-mcp.yaml
+    eventType: push
+    includedGitRefs: ^(refs/heads/)?main$
+    includedFiles: ^services/ssm-mcp/.*
+    ignoredFiles: .*\.md$
+    serviceAccount: projects/zy-af-source-ci/serviceAccounts/factory-cd-deployer@zy-af-source-ci.iam.gserviceaccount.com
+    disabled: false

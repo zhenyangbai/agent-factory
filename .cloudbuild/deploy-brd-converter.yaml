@@ -1,0 +1,64 @@
+# Auto-build, test, and deploy brd-converter to Cloud Run (zy-af-factory-prod)
+# Triggered by Secure Source Manager on pushes to main touching services/brd-converter/.
+
+substitutions:
+  _REGION: us-central1
+  _AR_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/factory-images
+  _TARGET_PROJECT: zy-af-factory-prod
+  _SERVICE_NAME: brd-converter
+  _RUNTIME_SA: brd-converter@zy-af-factory-prod.iam.gserviceaccount.com
+
+steps:
+  - id: unit-tests
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        pip install --quiet -r services/brd-converter/requirements.txt pytest
+        pytest -v tests/services/test_brd_converter.py
+
+  - id: build-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA}
+      - -t
+      - ${_AR_REPO}/${_SERVICE_NAME}:latest
+      - services/brd-converter
+
+  - id: push-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - --all-tags
+      - ${_AR_REPO}/${_SERVICE_NAME}
+
+  - id: deploy-cloud-run
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        gcloud run deploy ${_SERVICE_NAME} \
+          --project=${_TARGET_PROJECT} \
+          --region=${_REGION} \
+          --image=${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA} \
+          --service-account=${_RUNTIME_SA} \
+          --no-allow-unauthenticated \
+          --update-env-vars="SSM_PROJECT=zy-af-source-ci,SSM_REGION=us-central1,SSM_REPO=app,SSM_API_HOST=securesourcemanager.googleapis.com" \
+          --quiet
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  pool:
+    name: projects/zy-af-source-ci/locations/us-central1/workerPools/agent-factory-pool
+
+images:
+  - ${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA}
+  - ${_AR_REPO}/${_SERVICE_NAME}:latest

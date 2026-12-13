@@ -245,6 +245,7 @@ def _adc_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {creds.token}"}
 
 
+@app.get("/health")
 @app.get("/healthz")
 def healthz() -> dict[str, Any]:
     return {
