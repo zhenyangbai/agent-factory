@@ -1,7 +1,10 @@
 from agents.factory.tools import (
     authorize_dispatch,
     check_staging_readiness,
+    convert_brd_to_ssm_issues,
+    convert_gdoc_brd_to_ssm_issues,
     create_ssm_pull_request,
+    extract_gdoc_id,
     extract_linked_issues,
     get_factory_status,
     get_ssm_issue,
@@ -138,3 +141,51 @@ def test_trigger_pr_verification_and_status_validate_inputs():
     assert "error" in trigger_pr_verification(5, "agent-factory")
     assert "error" in trigger_pr_verification(5, "app", "bad-path")
     assert "error" in get_factory_status("evil-repo")
+
+
+def test_brd_intake_tools_enforce_gate1_and_input_validation():
+    assert extract_gdoc_id("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit?tab=t.0") == (
+        "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+    )
+    assert extract_gdoc_id("1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789") == "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+    assert extract_gdoc_id("not a doc url!") is None
+    assert extract_gdoc_id("") is None
+
+    # Human Gate 1 must fail closed if approval_confirmed is False
+    gate1_err = convert_brd_to_ssm_issues(
+        doc_id="brd-003",
+        markdown_body="## REQ-003: Add /info endpoint\nReturn build info.",
+        approver_email="admin@zhenyangbai.altostrat.com",
+        approval_confirmed=False,
+    )
+    assert "Human Gate 1 blocked" in gate1_err["error"]
+
+    # Missing ## REQ-NNN: block must be rejected before calling brd-converter
+    req_err = convert_brd_to_ssm_issues(
+        doc_id="brd-003",
+        markdown_body="# Some prose without requirement IDs",
+        approver_email="admin@zhenyangbai.altostrat.com",
+        approval_confirmed=True,
+    )
+    assert "REQ-NNN" in req_err["error"]
+
+    # Invalid email and empty doc_id must be rejected
+    email_err = convert_brd_to_ssm_issues(
+        doc_id="brd-003",
+        markdown_body="## REQ-003: Add /info endpoint",
+        approver_email="not-an-email",
+        approval_confirmed=True,
+    )
+    assert "approver_email" in email_err["error"]
+
+    doc_err = convert_brd_to_ssm_issues(
+        doc_id="   ",
+        markdown_body="## REQ-003: Add /info endpoint",
+        approver_email="admin@zhenyangbai.altostrat.com",
+        approval_confirmed=True,
+    )
+    assert "doc_id" in doc_err["error"]
+
+    # Invalid Google Doc URL/ID must be rejected
+    gdoc_err = convert_gdoc_brd_to_ssm_issues("https://example.com/not-a-gdoc")
+    assert "Invalid Google Doc ID or URL" in gdoc_err["error"]

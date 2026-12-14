@@ -15,8 +15,15 @@ from urllib.parse import urlparse
 
 BRANCH_PATTERN = re.compile(r"^agent/[a-z0-9][a-z0-9._-]{1,62}$")
 ISSUE_LINK_PATTERN = re.compile(r"\bFixes:\s*#(\d+)\b", re.IGNORECASE)
+REQ_BLOCK_PATTERN = re.compile(r"^##\s+REQ-\d{3,}\s*[:\-]\s*.+$", re.MULTILINE)
+GDOC_URL_PATTERN = re.compile(r"/document/d/([a-zA-Z0-9_-]{10,})")
+GDOC_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{10,128}$")
 
 FACTORY_PROJECT = os.getenv("GCP_PROJECT", "zy-af-factory-prod")
+BRD_CONVERTER_URL = os.getenv(
+    "BRD_CONVERTER_URL",
+    "https://brd-converter-2og4mixpkq-uc.a.run.app",
+).rstrip("/")
 SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
@@ -947,4 +954,121 @@ def list_container_vulnerabilities(max_results: int = 20) -> dict[str, Any]:
         "total_scanned_occurrences": len(occurrences),
         "severity_counts": severity_counts,
         "findings": findings[:15],
+    }
+
+
+def extract_gdoc_id(doc_id_or_url: str) -> str | None:
+    """Extract a Google Doc ID from either a docs.google.com URL or a bare document ID."""
+    raw = (doc_id_or_url or "").strip()
+    if not raw:
+        return None
+    m = GDOC_URL_PATTERN.search(raw)
+    if m:
+        return m.group(1)
+    if GDOC_ID_PATTERN.match(raw):
+        return raw
+    return None
+
+
+def convert_brd_to_ssm_issues(
+    doc_id: str,
+    markdown_body: str,
+    approver_email: str,
+    doc_revision_id: str = "v1",
+    approval_confirmed: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Call Cloud Run `brd-converter` (`/convert`) to idempotently upsert `REQ-NNN` SSM issues.
+
+    Enforces Human Gate 1 (requires `approval_confirmed=True` from the user) and valid `## REQ-NNN:`
+    Markdown blocks so SHA-256 fingerprinting and state-aware upsert rules are always applied.
+
+    Args:
+        doc_id: Short document identifier/slug (e.g. 'brd-demo-003').
+        markdown_body: Markdown containing one or more `## REQ-NNN: <Summary>` sections.
+        approver_email: Email of the human authorizing BRD conversion.
+        doc_revision_id: Revision tag (e.g. 'v1', 'v2').
+        approval_confirmed: Must be True only after explicit user confirmation (Human Gate 1).
+        dry_run: When True, previews SHA-256 hashes & actions without writing to SSM.
+    """
+    if not approval_confirmed:
+        return {
+            "error": (
+                "Human Gate 1 blocked: explicit user approval confirmation (`approval_confirmed=True`) "
+                "is required before converting an uploaded BRD into SSM issues."
+            )
+        }
+    if not doc_id or not doc_id.strip():
+        return {"error": "doc_id must be non-empty."}
+    if not approver_email or "@" not in approver_email:
+        return {"error": "approver_email must be a valid email address."}
+    if not REQ_BLOCK_PATTERN.search(markdown_body or ""):
+        return {
+            "error": (
+                "markdown_body must contain at least one requirement block headed with "
+                "'## REQ-NNN: <Summary>' (e.g. '## REQ-003: Add /info endpoint')."
+            )
+        }
+
+    import google.auth.transport.requests
+    import google.oauth2.id_token
+    import requests
+
+    auth_req = google.auth.transport.requests.Request()
+    id_token = google.oauth2.id_token.fetch_id_token(auth_req, BRD_CONVERTER_URL)
+    resp = requests.post(
+        f"{BRD_CONVERTER_URL}/convert",
+        headers={"Authorization": f"Bearer {id_token}", "Content-Type": "application/json"},
+        json={
+            "doc_id": doc_id.strip(),
+            "doc_revision_id": (doc_revision_id or "v1").strip(),
+            "approval_state": "APPROVED",
+            "approver_email": approver_email.strip(),
+            "markdown_body": markdown_body,
+            "dry_run": bool(dry_run),
+        },
+        timeout=30,
+    )
+    if resp.status_code >= 300:
+        return {"status_code": resp.status_code, "error": resp.text[:500]}
+    return {
+        **resp.json(),
+        "human_gate_2": "Review created SSM issue(s) and authorize before running egm_sdlc_pipeline.",
+    }
+
+
+def convert_gdoc_brd_to_ssm_issues(
+    doc_id_or_url: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Call Cloud Run `brd-converter` (`/convert-gdoc`) to verify native Google Docs Approvals & upsert SSM issues.
+
+    Strictly enforces Human Gate 1 via the Google Drive v3 Approvals API (fails closed with HTTP 412
+    if the Google Doc does not have native `APPROVED` status).
+
+    Args:
+        doc_id_or_url: Google Docs URL (`https://docs.google.com/document/d/<ID>/edit`) or bare Doc ID.
+        dry_run: When True, verifies native approval and previews upserts without writing to SSM.
+    """
+    doc_id = extract_gdoc_id(doc_id_or_url)
+    if not doc_id:
+        return {"error": f"Invalid Google Doc ID or URL: '{doc_id_or_url}'"}
+
+    import google.auth.transport.requests
+    import google.oauth2.id_token
+    import requests
+
+    auth_req = google.auth.transport.requests.Request()
+    id_token = google.oauth2.id_token.fetch_id_token(auth_req, BRD_CONVERTER_URL)
+    resp = requests.post(
+        f"{BRD_CONVERTER_URL}/convert-gdoc",
+        headers={"Authorization": f"Bearer {id_token}", "Content-Type": "application/json"},
+        json={"doc_id": doc_id, "dry_run": bool(dry_run)},
+        timeout=30,
+    )
+    if resp.status_code >= 300:
+        return {"status_code": resp.status_code, "error": resp.text[:500]}
+    return {
+        **resp.json(),
+        "human_gate_2": "Review created SSM issue(s) and authorize before running egm_sdlc_pipeline.",
     }

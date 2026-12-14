@@ -26,6 +26,8 @@ from typing import Any
 
 from .tools import (
     check_staging_readiness,
+    convert_brd_to_ssm_issues,
+    convert_gdoc_brd_to_ssm_issues,
     create_ssm_pull_request,
     extract_linked_issues,
     get_factory_status,
@@ -267,8 +269,26 @@ if Agent is not None and Gemini is not None:
     )
 
     # ------------------------------------------------------------------
-    # 6. Dedicated Governance & Read-Only Specialists
+    # 6. Dedicated Intake, Governance & Read-Only Specialists
     # ------------------------------------------------------------------
+    brd_intake_agent = Agent(
+        name="brd_intake_agent",
+        model=_vertex_model("gemini-4-neon"),
+        description="BRD Intake Agent: converts approved Google Docs or uploaded BRDs into idempotent SSM REQ-NNN issues via Cloud Run brd-converter.",
+        instruction=(
+            "You are the BRD Intake Agent for Agent Factory on Google Cloud.\n"
+            "Always route BRD documents through Cloud Run `brd-converter` (never bypass SHA-256 upserts):\n"
+            "1. If the user provides a Google Docs URL or Doc ID, call `convert_gdoc_brd_to_ssm_issues(doc_id_or_url, dry_run=...)` "
+            "so native Google Docs Approvals (Human Gate 1) are verified via Drive v3 API.\n"
+            "2. If the user uploads or pastes requirement document content in chat, format each requirement as "
+            "`## REQ-NNN: <Summary>` Markdown and call `convert_brd_to_ssm_issues(..., approval_confirmed=True)` ONLY if the user "
+            "explicitly asked to convert/submit it (otherwise pass `dry_run=True` or ask for Gate 1 confirmation first).\n"
+            "3. After `brd-converter` returns the SSM issue(s), STOP and report the issue ID(s), action (`created`/`updated`/`skipped_unchanged`), "
+            "and SHA-256 hash(es) so the user can review and approve Human Gate 2 before coding begins."
+        ),
+        tools=[convert_gdoc_brd_to_ssm_issues, convert_brd_to_ssm_issues, list_ssm_issues],
+    )
+
     factory_status_agent = Agent(
         name="factory_status_agent",
         model=_vertex_model("gemini-4-hydrogen"),
@@ -333,20 +353,22 @@ if Agent is not None and Gemini is not None:
     root_agent = Agent(
         name="agent_factory_orchestrator",
         model=_vertex_model("gemini-4-neon"),
-        description="Hybrid Neon Router: dispatches SDLC runs to the deterministic EGM pipeline, status queries to factory_status_agent, CVE audits to codemender_agent, or quick checks to specialists.",
+        description="Hybrid Neon Router: dispatches BRD intake to brd_intake_agent, SDLC runs to the deterministic EGM pipeline, status queries to factory_status_agent, CVE audits to codemender_agent, or quick checks to specialists.",
         instruction=(
             "You are the Agent Factory Hybrid Router (`gemini-4-neon`) on Google Cloud.\n"
             "Route every request cleanly:\n"
-            "- Full issue implementation / planning+coding / `dispatcher` runs -> transfer to `egm_sdlc_pipeline`.\n"
+            "- Uploading/pasting a BRD or sharing a Google Doc URL to create/upsert SSM `REQ-NNN` issues -> transfer to `brd_intake_agent`.\n"
+            "- Full issue implementation / planning+coding / `dispatcher` runs on an approved SSM issue -> transfer to `egm_sdlc_pipeline`.\n"
             "- Queue depth, active Firestore leases, blocked runs, or overall factory status -> transfer to `factory_status_agent`.\n"
             "- Container CVE scans, Artifact Analysis vulnerabilities, or security remediation -> transfer to `codemender_agent`.\n"
             "- Ad-hoc read-only issue/codebase/architecture questions -> transfer to `quick_planner`.\n"
             "- Ad-hoc read-only staging/preview `/readyz` or PR status checks -> transfer to `quick_tester`.\n"
             "- Trivial branch or `Fixes: #N` checks -> call `validate_agent_branch` / `extract_linked_issues` directly.\n"
-            "Always enforce human trust boundaries: never merge to `main` and never promote to `app-prod`."
+            "Always enforce human trust boundaries: pause at Gate 2 after BRD conversion unless the user explicitly authorized both conversion and coding, and never merge to `main` or promote to `app-prod`."
         ),
         tools=[validate_agent_branch, extract_linked_issues],
         sub_agents=[
+            brd_intake_agent,
             egm_sdlc_pipeline,
             factory_status_agent,
             codemender_agent,
@@ -364,6 +386,7 @@ else:
     tester_agent = None
     build_verify_loop = None
     egm_sdlc_pipeline = None
+    brd_intake_agent = None
     factory_status_agent = None
     codemender_agent = None
     root_agent = None

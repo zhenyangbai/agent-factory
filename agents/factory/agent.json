@@ -12,6 +12,12 @@
   },
   "skills": [
     {
+      "id": "brd_intake",
+      "name": "BRD Intake (Google Docs & Uploaded Requirements -> SSM Issues)",
+      "description": "Converts approved Google Docs (via native Drive Approvals API) or uploaded requirement docs into idempotent SHA-256 SSM REQ-NNN issues via Cloud Run brd-converter, pausing at Human Gate 2.",
+      "tags": ["brd", "intake", "gdocs", "ssm", "gate-1"]
+    },
+    {
       "id": "egm_sdlc_pipeline",
       "name": "EGM Spec-Driven SDLC Pipeline",
       "description": "Plans with Carbon, audits specs with parallel Goldfish reviewers, implements src/** with Neon on agent/* branches, and verifies with Goldfish Hydrogen tests & private-pool CI (stops at Human Gate 3).",

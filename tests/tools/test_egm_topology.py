@@ -4,6 +4,7 @@ from google.adk.agents import Agent, LoopAgent, ParallelAgent, SequentialAgent
 
 from agents.factory.agent import (
     approve_and_exit_loop,
+    brd_intake_agent,
     build_verify_loop,
     egm_sdlc_pipeline,
     goldfish_design_critic,
@@ -19,11 +20,19 @@ def test_hybrid_neon_router_and_deterministic_egm_topology():
     assert isinstance(root_agent, Agent)
     assert root_agent.model.model == "gemini-4-neon"
     assert [a.name for a in root_agent.sub_agents] == [
+        "brd_intake_agent",
         "egm_sdlc_pipeline",
         "factory_status_agent",
         "codemender_agent",
         "quick_planner",
         "quick_tester",
+    ]
+
+    assert brd_intake_agent.model.model == "gemini-4-neon"
+    assert [t.__name__ for t in brd_intake_agent.tools] == [
+        "convert_gdoc_brd_to_ssm_issues",
+        "convert_brd_to_ssm_issues",
+        "list_ssm_issues",
     ]
 
     assert isinstance(egm_sdlc_pipeline, SequentialAgent)
