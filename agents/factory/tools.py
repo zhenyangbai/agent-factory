@@ -394,12 +394,16 @@ def _push_scoped_branch_commit(
     git_url = f"https://{SSM_GIT_HOST}/{SSM_PROJECT}/{repository}.git"
     with tempfile.TemporaryDirectory() as tmp:
         # Clone existing agent/* branch if present (preserves prior commits across self-heal iterations),
-        # otherwise clone default branch `main` and create `branch_name`.
+        # otherwise clone default branch `main` into a fresh subdirectory so any partial `.git` directory
+        # initialized by dulwich on the failed first clone never triggers FileExistsError.
+        existing_dir = Path(tmp) / "existing"
+        main_dir = Path(tmp) / "main"
+        worktree = existing_dir
         cloned_existing_branch = False
         try:
             repo = porcelain.clone(
                 git_url,
-                tmp,
+                str(existing_dir),
                 branch=branch_name.encode("utf-8"),
                 depth=1,
                 username="oauth2",
@@ -409,9 +413,10 @@ def _push_scoped_branch_commit(
             )
             cloned_existing_branch = True
         except Exception:
+            worktree = main_dir
             repo = porcelain.clone(
                 git_url,
-                tmp,
+                str(main_dir),
                 depth=1,
                 username="oauth2",
                 password=token,
@@ -424,7 +429,7 @@ def _push_scoped_branch_commit(
                 porcelain.checkout(repo, branch_name.encode("utf-8"))
             written_paths: list[str] = []
             for rel_path, content in files.items():
-                dest = Path(tmp) / rel_path
+                dest = worktree / rel_path
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(content, encoding="utf-8")
                 written_paths.append(str(dest))

@@ -189,3 +189,59 @@ def test_brd_intake_tools_enforce_gate1_and_input_validation():
     # Invalid Google Doc URL/ID must be rejected
     gdoc_err = convert_gdoc_brd_to_ssm_issues("https://example.com/not-a-gdoc")
     assert "Invalid Google Doc ID or URL" in gdoc_err["error"]
+
+
+def test_push_scoped_branch_commit_fallback_uses_clean_directory(monkeypatch):
+    from pathlib import Path
+    import types
+    import agents.factory.tools as tools
+
+    clone_targets: list[Path] = []
+
+    class DummyRepo:
+        def close(self) -> None:
+            pass
+
+    def fake_clone(source, target, **kwargs):
+        target_path = Path(target)
+        clone_targets.append(target_path)
+        git_dir = target_path / ".git"
+        if git_dir.exists():
+            raise FileExistsError(f"File exists: {git_dir}")
+        git_dir.mkdir(parents=True)
+        if kwargs.get("branch"):
+            raise ValueError(f"{kwargs['branch']!r} is not a valid branch or tag")
+        return DummyRepo()
+
+    fake_porcelain = types.SimpleNamespace(
+        clone=fake_clone,
+        branch_create=lambda repo, name, force=True: None,
+        checkout=lambda repo, name: None,
+        add=lambda repo, paths: None,
+        commit=lambda repo, message, author, committer: b"deadbeef1234",
+        push=lambda repo, remote, refspecs, force, username, password, outstream, errstream: types.SimpleNamespace(
+            error=None
+        ),
+    )
+
+    import sys
+
+    monkeypatch.setattr(tools, "_adc_git_token", lambda: "fake-token")
+    monkeypatch.setitem(sys.modules, "dulwich", types.SimpleNamespace(porcelain=fake_porcelain))
+    monkeypatch.setitem(sys.modules, "dulwich.porcelain", fake_porcelain)
+
+    result = tools._push_scoped_branch_commit(
+        repository="app",
+        branch_name="agent/6-healthz-app-shell",
+        files={"src/main.py": "print('ok')\n"},
+        commit_message="feat: add healthz",
+        scope="src",
+        author=b"Neon <agent-coder@zy-af-factory-prod.iam.gserviceaccount.com>",
+    )
+
+    assert result["status"] == "pushed"
+    assert result["commit_sha"] == "deadbeef1234"
+    assert len(clone_targets) == 2
+    assert clone_targets[0] != clone_targets[1]
+    assert clone_targets[0].name == "existing"
+    assert clone_targets[1].name == "main"
