@@ -6,13 +6,14 @@ import datetime as dt
 import json
 import os
 import uuid
+from pathlib import Path
 from typing import Any
 
 import google.auth
 import google.auth.transport.requests
 import requests
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from google.cloud import firestore
 from pydantic import BaseModel, Field
 
@@ -216,6 +217,19 @@ def control_tower_dashboard() -> HTMLResponse:
             "X-Frame-Options": "DENY",
         },
     )
+
+
+@app.get("/assets/agent-factory-architecture.png")
+def architecture_diagram_png() -> FileResponse:
+    """Serve the high-resolution Figma architecture diagram embedded in the Control Tower."""
+    candidates = [
+        Path(__file__).resolve().parent / "assets" / "agent-factory-architecture.png",
+        Path(__file__).resolve().parents[2] / "assets" / "agent-factory-architecture.png",
+    ]
+    for path in candidates:
+        if path.exists():
+            return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+    raise HTTPException(status_code=404, detail="Architecture diagram asset not found")
 
 
 @app.get("/healthz")

@@ -150,6 +150,18 @@ def test_control_tower_dashboard_renders_safely_with_security_headers():
     assert resp.headers.get("x-content-type-options") == "nosniff"
     assert resp.headers.get("x-frame-options") == "DENY"
     body = resp.body.decode("utf-8")
-    assert "Agent Factory Control Tower" in body
+    assert "Agent Factory on Google Cloud" in body
+    assert "/assets/agent-factory-architecture.png" in body
+    for project_id in (
+        "zy-af-factory-prod",
+        "zy-af-source-ci",
+        "zy-af-app-staging",
+        "zy-af-app-prod",
+        "zy-af-factory-dev",
+        "zysobi",
+    ):
+        assert project_id in body
     assert "/metrics?repository=" in body
     assert "innerHTML" not in body
+    asset_resp = dispatcher.architecture_diagram_png()
+    assert asset_resp.media_type == "image/png"
