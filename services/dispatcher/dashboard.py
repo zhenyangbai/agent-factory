@@ -107,6 +107,58 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
     button.sec:hover { background: #ede9fe; }
 
+    /* Top-Level Tab Navigation */
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+      padding: 6px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      width: fit-content;
+    }
+    .tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 16px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .tab-btn:hover {
+      background: var(--pill-bg);
+      color: var(--text);
+      border-color: transparent;
+    }
+    .tab-btn.active {
+      background: var(--blue);
+      color: #ffffff;
+      border-color: var(--blue);
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.22);
+    }
+    .tab-pill {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.08);
+      color: inherit;
+    }
+    .tab-btn.active .tab-pill {
+      background: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+    }
+    .tab-panel[hidden] { display: none; }
+
     /* Quick Nav Links */
     .quick-bar {
       display: flex;
@@ -626,37 +678,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     <div id="status-banner" class="banner" hidden></div>
 
-    <!-- Four Human Gates -->
-    <section class="gates-grid" aria-label="Four Human Gates">
-      <div class="gate-card">
-        <span class="gate-num">1</span>
-        <div>
-          <div class="gate-title">BRD Approval</div>
-          <div class="gate-desc">Native Google Docs Approvals API verified by <code>brd-converter</code> before creating REQ issues.</div>
-        </div>
-      </div>
-      <div class="gate-card">
-        <span class="gate-num">2</span>
-        <div>
-          <div class="gate-title">agent-ready Label</div>
-          <div class="gate-desc">Maintainer selects which SSM issues agents may build; atomic Firestore lease prevents races.</div>
-        </div>
-      </div>
-      <div class="gate-card">
-        <span class="gate-num">3</span>
-        <div>
-          <div class="gate-title">PR Merge to main</div>
-          <div class="gate-desc">Human CODEOWNERS approval + required Cloud Build &amp; preview E2E checks (no self-approval).</div>
-        </div>
-      </div>
-      <div class="gate-card">
-        <span class="gate-num">4</span>
-        <div>
-          <div class="gate-title">Cloud Deploy Prod Approval</div>
-          <div class="gate-desc">Manual release sign-off after staging canary, Binary Authorization, &amp; Verification Agent.</div>
-        </div>
-      </div>
-    </section>
+    <!-- Primary Page Tabs -->
+    <nav class="tab-bar" role="tablist" aria-label="Control Tower Sections">
+      <button id="tab-monitoring" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="panel-monitoring" data-tab="monitoring">
+        <span>Monitoring &amp; Agent Runs</span>
+        <span id="tab-run-count" class="tab-pill">-</span>
+      </button>
+      <button id="tab-architecture" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-architecture" data-tab="architecture">
+        <span>Architecture &amp; Agents</span>
+        <span class="tab-pill">6 Projects</span>
+      </button>
+    </nav>
+
+    <!-- ============================================================ -->
+    <!-- TAB 1: MONITORING, METRICS, BRD DEMO & LIVE AGENT RUNS       -->
+    <!-- ============================================================ -->
+    <div id="panel-monitoring" class="tab-panel" role="tabpanel" aria-labelledby="tab-monitoring">
 
     <!-- Live SDLC Outcome KPIs -->
     <div class="section-head">
@@ -712,11 +749,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             </div>
           </div>
           <div class="form-row">
-            <input id="brd-doc-id" type="text" value="BRD-DEMO-UI" placeholder="Document ID (e.g., BRD-WEBAPP-002)" />
+            <input id="brd-doc-id" type="text" value="BRD-DEMO-UI" placeholder="Document ID (e.g., BRD-WEBAPP-006)" />
             <input id="brd-rev-id" type="text" value="v1" placeholder="Revision (e.g., v1)" style="max-width:110px;" />
             <input id="brd-approver" type="email" value="admin@zhenyangbai.altostrat.com" placeholder="Approver Email" />
           </div>
-          <textarea id="brd-markdown" class="brd-input" placeholder="Upload a .md BRD file above, paste Markdown here, or click 'Load Sample BRD'..."></textarea>
+          <textarea id="brd-markdown" class="brd-input" placeholder="Upload a .md BRD file above, paste Markdown here, or click 'Generate Next Feature BRD'..."></textarea>
           <label class="gate-check">
             <input id="brd-gate1-confirm" type="checkbox" />
             <span>Human Gate 1: I confirm this BRD is approved to create tracked Secure Source Manager issues.</span>
@@ -729,11 +766,99 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="demo-result-box">
           <div style="font-weight:700;margin-bottom:6px;">Workflow Output &amp; Gate 2 Dispatch</div>
           <div id="brd-result-summary" style="color:var(--subtle);margin-bottom:8px;">
-            Upload or load a BRD on the left to convert requirements into SSM issues, then authorize any issue below to watch Carbon → Goldfish → Neon → Helium build a live PR.
+            Upload or generate a BRD on the left to convert requirements into SSM issues, then authorize any issue below to watch Carbon → Goldfish → Neon → Helium build a live PR.
           </div>
           <div id="brd-issues-list"></div>
           <pre id="brd-raw-output" class="cve-box" hidden></pre>
         </div>
+      </div>
+    </section>
+
+    <!-- Live Trigger Telemetry + Guardrails -->
+    <div class="grid-2">
+      <section class="card">
+        <h3>Runs by Trigger &amp; CodeMender Dry-Run</h3>
+        <div id="trigger-bars" style="color:var(--subtle);font-size:0.84rem;">Loading...</div>
+        <pre id="codemender-output" class="cve-box" hidden></pre>
+      </section>
+      <section class="guardrails-card">
+        <h3>Key Security &amp; Reliability Guardrails</h3>
+        <ol>
+          <li><strong>Trusted-base CI &amp; EGM Goldfish:</strong> Fresh-context reviewers (<code>include_contents=none</code>), role separation (<code>Neon</code> <code>src/**</code> vs <code>Helium</code> <code>tests/**</code>), and trusted <code>origin/main</code> eval configs.</li>
+          <li><strong>Dispatcher AuthZ &amp; Leases:</strong> Maintainer allowlist + Firestore atomic lease + runtime <code>LoopAgent(max_iterations=3)</code> retry cap.</li>
+          <li><strong>Least-Privilege IAM:</strong> Scoped SAs across 6 GCP projects; zero agent PR approve or prod deploy permissions.</li>
+          <li><strong>Supply Chain &amp; Human Gates:</strong> KMS Binary Authorization + Artifact Analysis + CodeMender async/nightly CVE PRs + fail-closed Human Gates 1–4.</li>
+        </ol>
+      </section>
+    </div>
+
+    <!-- Live Firestore Leases Table -->
+    <section class="card">
+      <h3>Recent Agent Runs &amp; Firestore Leases <span id="lease-count" style="font-size:0.82rem;color:var(--subtle);font-weight:500;"></span></h3>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Lease ID</th>
+              <th>Run ID</th>
+              <th>Status</th>
+              <th>Trigger</th>
+              <th>Agents &amp; Tools Invoked (Pipeline Flow)</th>
+            </tr>
+          </thead>
+          <tbody id="leases-tbody">
+            <tr><td colspan="5" style="color:var(--subtle);">Loading leases...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- TAB 2: ARCHITECTURE DIAGRAM, AGENTS & GCP INFRASTRUCTURE     -->
+    <!-- ============================================================ -->
+    <div id="panel-architecture" class="tab-panel" role="tabpanel" aria-labelledby="tab-architecture" hidden>
+
+    <!-- Four Human Gates -->
+    <section class="gates-grid" aria-label="Four Human Gates">
+      <div class="gate-card">
+        <span class="gate-num">1</span>
+        <div>
+          <div class="gate-title">BRD Approval</div>
+          <div class="gate-desc">Native Google Docs Approvals API verified by <code>brd-converter</code> before creating REQ issues.</div>
+        </div>
+      </div>
+      <div class="gate-card">
+        <span class="gate-num">2</span>
+        <div>
+          <div class="gate-title">agent-ready Label</div>
+          <div class="gate-desc">Maintainer selects which SSM issues agents may build; atomic Firestore lease prevents races.</div>
+        </div>
+      </div>
+      <div class="gate-card">
+        <span class="gate-num">3</span>
+        <div>
+          <div class="gate-title">PR Merge to main</div>
+          <div class="gate-desc">Human CODEOWNERS approval + required Cloud Build &amp; preview E2E checks (no self-approval).</div>
+        </div>
+      </div>
+      <div class="gate-card">
+        <span class="gate-num">4</span>
+        <div>
+          <div class="gate-title">Cloud Deploy Prod Approval</div>
+          <div class="gate-desc">Manual release sign-off after staging canary, Binary Authorization, &amp; Verification Agent.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Embedded High-Res Figma Architecture Diagram -->
+    <div class="section-head">
+      <h2>System Architecture Diagram</h2>
+      <span><a href="/assets/agent-factory-architecture.png" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:none;font-weight:600;">Open Full-Resolution PNG ↗</a></span>
+    </div>
+    <section class="arch-card">
+      <div class="arch-frame">
+        <img src="/assets/agent-factory-architecture.png" alt="Agent Factory on Google Cloud — From BRD to Production Architecture Diagram" />
       </div>
     </section>
 
@@ -829,17 +954,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <p class="agent-role">Scoped MCP gateway exposing read-only SSM issues, pull requests, and branch guardrail validation to status agents and Gemini Enterprise.</p>
           <span class="agent-guard">Read-only MCP · zy-af-ssm-mcp.cloud.run/mcp</span>
         </div>
-      </div>
-    </section>
-
-    <!-- Embedded High-Res Figma Architecture Diagram -->
-    <div class="section-head">
-      <h2>System Architecture Diagram</h2>
-      <span><a href="/assets/agent-factory-architecture.png" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:none;font-weight:600;">Open Full-Resolution PNG ↗</a></span>
-    </div>
-    <section class="arch-card">
-      <div class="arch-frame">
-        <img src="/assets/agent-factory-architecture.png" alt="Agent Factory on Google Cloud — From BRD to Production Architecture Diagram" />
       </div>
     </section>
 
@@ -985,45 +1099,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         </div>
       </div>
     </section>
-
-    <!-- Live Trigger Telemetry + Guardrails -->
-    <div class="grid-2">
-      <section class="card">
-        <h3>Runs by Trigger &amp; CodeMender Dry-Run</h3>
-        <div id="trigger-bars" style="color:var(--subtle);font-size:0.84rem;">Loading...</div>
-        <pre id="codemender-output" class="cve-box" hidden></pre>
-      </section>
-      <section class="guardrails-card">
-        <h3>Key Security &amp; Reliability Guardrails</h3>
-        <ol>
-          <li><strong>Trusted-base CI &amp; EGM Goldfish:</strong> Fresh-context reviewers (<code>include_contents=none</code>), role separation (<code>Neon</code> <code>src/**</code> vs <code>Helium</code> <code>tests/**</code>), and trusted <code>origin/main</code> eval configs.</li>
-          <li><strong>Dispatcher AuthZ &amp; Leases:</strong> Maintainer allowlist + Firestore atomic lease + runtime <code>LoopAgent(max_iterations=3)</code> retry cap.</li>
-          <li><strong>Least-Privilege IAM:</strong> Scoped SAs across 6 GCP projects; zero agent PR approve or prod deploy permissions.</li>
-          <li><strong>Supply Chain &amp; Human Gates:</strong> KMS Binary Authorization + Artifact Analysis + CodeMender async/nightly CVE PRs + fail-closed Human Gates 1–4.</li>
-        </ol>
-      </section>
     </div>
-
-    <!-- Live Firestore Leases Table -->
-    <section class="card">
-      <h3>Recent Agent Runs &amp; Firestore Leases <span id="lease-count" style="font-size:0.82rem;color:var(--subtle);font-weight:500;"></span></h3>
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>Lease ID</th>
-              <th>Run ID</th>
-              <th>Status</th>
-              <th>Trigger</th>
-              <th>Agents &amp; Tools Invoked (Pipeline Flow)</th>
-            </tr>
-          </thead>
-          <tbody id="leases-tbody">
-            <tr><td colspan="5" style="color:var(--subtle);">Loading leases...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
   </div>
 
   <script>
@@ -1262,6 +1338,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         const runs = metrics.runs || {};
         const prs = metrics.pull_requests || {};
         document.getElementById("kpi-total-runs").textContent = String(runs.total ?? 0);
+        const tabRunCount = document.getElementById("tab-run-count");
+        if (tabRunCount) tabRunCount.textContent = String(runs.total ?? 0) + " runs";
         document.getElementById("kpi-runs-breakdown").textContent =
           (runs.completed ?? 0) + " ok · " + (runs.in_progress ?? 0) + " active · " + (runs.failed ?? 0) + " failed";
         document.getElementById("kpi-completion").textContent = pct(runs.completion_rate);
@@ -1444,6 +1522,30 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         setBanner("BRD conversion error: " + err.message, "error");
       }
     }
+
+    function switchTab(tabName, updateHash) {
+      const target = tabName === "architecture" ? "architecture" : "monitoring";
+      const tabs = document.querySelectorAll(".tab-btn");
+      tabs.forEach((btn) => {
+        const isActive = btn.dataset.tab === target;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      });
+      document.getElementById("panel-monitoring").hidden = target !== "monitoring";
+      document.getElementById("panel-architecture").hidden = target !== "architecture";
+      if (updateHash) {
+        history.replaceState(null, "", "#" + target);
+      }
+    }
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab, true));
+    });
+    window.addEventListener("hashchange", () => {
+      const hash = (window.location.hash || "").replace(/^#/, "");
+      if (hash === "monitoring" || hash === "architecture") switchTab(hash, false);
+    });
+    switchTab((window.location.hash || "").replace(/^#/, ""), false);
 
     document.getElementById("brd-dryrun-btn").addEventListener("click", () => submitBrd(true));
     document.getElementById("brd-submit-btn").addEventListener("click", () => submitBrd(false));
