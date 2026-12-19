@@ -389,7 +389,53 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .status-COMPLETED { color: #166534; border-color: #86efac; background: #dcfce7; }
     .status-IN_PROGRESS { color: #92400e; border-color: #fcd34d; background: #fef3c7; }
     .status-FAILED { color: #991b1b; border-color: #fca5a5; background: #fee2e2; }
-    .agent-chip { color: #5b21b6; border-color: #ddd6fe; background: #f5f3ff; }
+    .nowrap { white-space: nowrap; }
+    .agent-flow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+    .flow-arrow { color: #94a3b8; font-size: 0.72rem; font-weight: 700; user-select: none; }
+    .agent-step {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--pill-bg);
+      color: var(--text);
+    }
+    .step-dot { width: 6px; height: 6px; border-radius: 999px; display: inline-block; }
+    .a-router { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
+    .a-router .step-dot { background: #64748b; }
+    .a-carbon { background: #f5f3ff; border-color: #ddd6fe; color: #5b21b6; }
+    .a-carbon .step-dot { background: #7c3aed; }
+    .a-goldfish { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+    .a-goldfish .step-dot { background: #d97706; }
+    .a-refiner { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+    .a-refiner .step-dot { background: #4f46e5; }
+    .a-neon { background: #f0f9ff; border-color: #bae6fd; color: #075985; }
+    .a-neon .step-dot { background: #0284c7; }
+    .a-tester { background: #f0fdfa; border-color: #99f6e4; color: #115e59; }
+    .a-tester .step-dot { background: #0d9488; }
+    .a-sec { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+    .a-sec .step-dot { background: #dc2626; }
+    .tools-wrap { display: flex; flex-wrap: wrap; gap: 4px; max-width: 380px; }
+    .tool-chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.7rem;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      color: #334155;
+    }
+    .tool-chip.tool-write { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }
+    .tool-chip.tool-gate { background: #ecfdf5; border-color: #a7f3d0; color: #047857; font-weight: 600; }
 
     .banner {
       padding: 10px 14px;
@@ -949,8 +995,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <th>Run ID</th>
               <th>Status</th>
               <th>Trigger</th>
-              <th>Agents Invoked</th>
-              <th>Tools</th>
+              <th>Agents Invoked (Pipeline Flow)</th>
+              <th>Tools Invoked</th>
             </tr>
           </thead>
           <tbody id="leases-tbody">
@@ -1017,6 +1063,38 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
     }
 
+    const AGENT_META = {
+      agent_factory_orchestrator: { label: "Neon Router", cls: "a-router" },
+      brd_intake_agent: { label: "BRD Intake", cls: "a-neon" },
+      carbon_planner: { label: "Carbon Planner", cls: "a-carbon" },
+      goldfish_design_critic: { label: "Goldfish Design", cls: "a-goldfish" },
+      goldfish_readiness_auditor: { label: "Goldfish Readiness", cls: "a-goldfish" },
+      plan_refiner: { label: "Plan Refiner", cls: "a-refiner" },
+      neon_coder: { label: "Neon Coder", cls: "a-neon" },
+      helium_tester: { label: "Helium Tester", cls: "a-tester" },
+      hydrogen_tester: { label: "Helium/Hydrogen Tester", cls: "a-tester" },
+      codemender_agent: { label: "CodeMender", cls: "a-sec" },
+      factory_status_agent: { label: "Status Agent", cls: "a-router" },
+      quick_planner: { label: "Quick Planner", cls: "a-carbon" },
+      quick_tester: { label: "Quick Tester", cls: "a-tester" },
+    };
+
+    const WRITE_TOOLS = new Set([
+      "push_agent_branch_commit",
+      "push_independent_test_commit",
+      "create_ssm_pull_request",
+      "convert_brd_to_ssm_issues",
+      "convert_gdoc_brd_to_ssm_issues",
+    ]);
+    const GATE_TOOLS = new Set([
+      "validate_agent_branch",
+      "extract_linked_issues",
+      "trigger_pr_verification",
+      "check_staging_readiness",
+      "approve_and_exit_loop",
+      "list_container_vulnerabilities",
+    ]);
+
     function renderLeases(leases, repo) {
       const tbody = document.getElementById("leases-tbody");
       tbody.replaceChildren();
@@ -1034,11 +1112,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       for (const item of filtered) {
         const tr = document.createElement("tr");
         const tdId = document.createElement("td");
+        tdId.className = "nowrap";
         tdId.textContent = item.id || "-";
         const tdRun = document.createElement("td");
+        tdRun.className = "nowrap";
         tdRun.textContent = item.run_id || "-";
 
         const tdStatus = document.createElement("td");
+        tdStatus.className = "nowrap";
         const stBadge = document.createElement("span");
         const st = item.status || "UNKNOWN";
         stBadge.className = "badge status-" + st;
@@ -1046,25 +1127,53 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         tdStatus.appendChild(stBadge);
 
         const tdTrig = document.createElement("td");
+        tdTrig.className = "nowrap";
         tdTrig.textContent = item.trigger || "-";
 
         const tdAgents = document.createElement("td");
         const agents = item.agents_invoked || [];
         if (!agents.length) {
-          tdAgents.textContent = "-";
+          tdAgents.textContent = st === "IN_PROGRESS" ? "Running..." : "-";
         } else {
-          for (const a of agents) {
+          const flow = document.createElement("div");
+          flow.className = "agent-flow";
+          agents.forEach((a, idx) => {
+            if (idx > 0) {
+              const arrow = document.createElement("span");
+              arrow.className = "flow-arrow";
+              arrow.textContent = "→";
+              flow.appendChild(arrow);
+            }
+            const meta = AGENT_META[a] || { label: a, cls: "a-router" };
             const chip = document.createElement("span");
-            chip.className = "badge agent-chip";
-            chip.textContent = a;
-            tdAgents.appendChild(chip);
-          }
+            chip.className = "agent-step " + meta.cls;
+            chip.title = a;
+            const dot = document.createElement("span");
+            dot.className = "step-dot";
+            chip.append(dot, document.createTextNode(meta.label));
+            flow.appendChild(chip);
+          });
+          tdAgents.appendChild(flow);
         }
 
         const tdTools = document.createElement("td");
         const tools = item.tools_invoked || [];
-        tdTools.textContent = tools.length + " tool(s)";
-        tdTools.title = tools.join(", ");
+        if (!tools.length) {
+          tdTools.textContent = "-";
+        } else {
+          const wrap = document.createElement("div");
+          wrap.className = "tools-wrap";
+          for (const t of tools) {
+            const pill = document.createElement("span");
+            let cls = "tool-chip";
+            if (WRITE_TOOLS.has(t)) cls += " tool-write";
+            else if (GATE_TOOLS.has(t)) cls += " tool-gate";
+            pill.className = cls;
+            pill.textContent = t;
+            wrap.appendChild(pill);
+          }
+          tdTools.appendChild(wrap);
+        }
 
         tr.append(tdId, tdRun, tdStatus, tdTrig, tdAgents, tdTools);
         tbody.appendChild(tr);
