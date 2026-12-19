@@ -164,6 +164,31 @@ def test_control_tower_dashboard_renders_safely_with_security_headers():
     ):
         assert project_id in body
     assert "/metrics?repository=" in body
+    assert "brd-file-input" in body
+    assert "Meet the Agents &amp; MCP Servers" in body
     assert "innerHTML" not in body
     asset_resp = dispatcher.architecture_diagram_png()
     assert asset_resp.media_type == "image/png"
+
+
+def test_brd_intake_enforces_gate1_and_req_blocks():
+    dispatcher = _load_dispatcher_module()
+    with pytest.raises(dispatcher.HTTPException) as exc1:
+        dispatcher.brd_intake_proxy(
+            dispatcher.BrdIntakeRequest(
+                doc_id="BRD-1",
+                approval_confirmed=False,
+                markdown_body="## REQ-001: Test",
+            )
+        )
+    assert exc1.value.status_code == 403
+
+    with pytest.raises(dispatcher.HTTPException) as exc2:
+        dispatcher.brd_intake_proxy(
+            dispatcher.BrdIntakeRequest(
+                doc_id="BRD-1",
+                approval_confirmed=True,
+                markdown_body="# No REQ blocks here",
+            )
+        )
+    assert exc2.value.status_code == 400

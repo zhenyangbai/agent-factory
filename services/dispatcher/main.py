@@ -28,6 +28,7 @@ AGENT_ENGINE_LOCATION = os.getenv("AGENT_ENGINE_LOCATION", "us-central1").strip(
 SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
+BRD_CONVERTER_URL = os.getenv("BRD_CONVERTER_URL", "https://brd-converter-2og4mixpkq-uc.a.run.app").rstrip("/")
 ALLOWED_REPOS = {
     r.strip()
     for r in os.getenv("ALLOWED_REPOS", "app,agent-factory,sandbox").split(",")
@@ -69,6 +70,15 @@ class CodeMenderRequest(BaseModel):
     trigger: str = Field(default="cloudbuild", pattern="^(cloudbuild|schedule|manual)$")
     min_severity: str = Field(default="HIGH", pattern="^(CRITICAL|HIGH|MEDIUM|LOW)$")
     branch_name: str | None = Field(default=None)
+    dry_run: bool = False
+
+
+class BrdIntakeRequest(BaseModel):
+    doc_id: str = Field(..., min_length=1)
+    doc_revision_id: str = Field(default="v1", min_length=1)
+    approver_email: str = Field(default="admin@zhenyangbai.altostrat.com", min_length=3)
+    approval_confirmed: bool = False
+    markdown_body: str = Field(..., min_length=1)
     dry_run: bool = False
 
 
@@ -622,3 +632,65 @@ def get_sdlc_metrics(repository: str = "app") -> dict[str, Any]:
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         **compute_sdlc_metrics(leases, prs),
     }
+
+
+@app.post("/brd-intake")
+def brd_intake_proxy(req: BrdIntakeRequest) -> dict[str, Any]:
+    """IAP-authenticated Control Tower endpoint to upload a BRD and invoke brd-converter."""
+    import re
+    import google.oauth2.id_token
+
+    if not req.approval_confirmed:
+        raise HTTPException(
+            status_code=403,
+            detail="Human Gate 1 blocked: confirm BRD approval before converting to SSM issues.",
+        )
+    if not re.search(r"^##\s+REQ-\d{3,}\s*[:\-]\s*.+$", req.markdown_body, re.MULTILINE):
+        raise HTTPException(
+            status_code=400,
+            detail="BRD must contain at least one `## REQ-NNN: <title>` section.",
+        )
+
+    try:
+        auth_req = google.auth.transport.requests.Request()
+        id_token = google.oauth2.id_token.fetch_id_token(auth_req, BRD_CONVERTER_URL)
+        resp = requests.post(
+            f"{BRD_CONVERTER_URL}/convert",
+            headers={"Authorization": f"Bearer {id_token}", "Content-Type": "application/json"},
+            json={
+                "doc_id": req.doc_id.strip(),
+                "doc_revision_id": req.doc_revision_id.strip(),
+                "approval_state": "APPROVED",
+                "approver_email": req.approver_email.strip().lower(),
+                "markdown_body": req.markdown_body,
+                "dry_run": req.dry_run,
+            },
+            timeout=30,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to invoke brd-converter: {exc}")
+
+    if resp.status_code >= 300:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text[:400])
+
+    data = resp.json()
+    # Fetch open SSM issues so the UI can show direct 1-click Gate 2 Dispatch buttons
+    open_issues: list[dict[str, Any]] = []
+    if not req.dry_run:
+        try:
+            ssm_url = (
+                f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+                "/repositories/app/issues"
+            )
+            iss_resp = requests.get(ssm_url, headers=_adc_headers(), timeout=15)
+            if iss_resp.status_code < 300:
+                for item in iss_resp.json().get("issues", []):
+                    if item.get("state") == "OPEN":
+                        name = item.get("name", "")
+                        num = int(name.split("/")[-1]) if name.split("/")[-1].isdigit() else None
+                        if num is not None:
+                            open_issues.append({"issue_number": num, "title": item.get("title", "")})
+        except Exception:
+            open_issues = []
+
+    return {**data, "open_issues": open_issues[:10]}

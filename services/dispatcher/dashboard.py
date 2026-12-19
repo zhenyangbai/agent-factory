@@ -401,6 +401,123 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
     .banner.error { border-color: #fca5a5; color: #991b1b; background: #fef2f2; }
     .banner.ok { border-color: #86efac; color: #166534; background: #f0fdf4; }
+
+    /* Agent & MCP Roster Cards with Custom Icons */
+    .roster-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .agent-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+    .agent-icon {
+      flex: 0 0 42px;
+      height: 42px;
+      border-radius: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ic-blue { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
+    .ic-purple { background: #f5f3ff; color: #7c3aed; border: 1px solid #ddd6fe; }
+    .ic-amber { background: #fffbeb; color: #d97706; border: 1px solid #fde68a; }
+    .ic-sky { background: #f0f9ff; color: #0284c7; border: 1px solid #bae6fd; }
+    .ic-teal { background: #f0fdfa; color: #0d9488; border: 1px solid #99f6e4; }
+    .ic-red { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+    .ic-emerald { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
+    .ic-slate { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+    .agent-body { flex: 1; min-width: 0; }
+    .agent-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+    .agent-name { font-weight: 700; font-size: 0.94rem; color: var(--text); }
+    .agent-role { font-size: 0.82rem; color: var(--muted); margin: 0 0 8px; }
+    .agent-guard { font-size: 0.75rem; color: var(--subtle); background: var(--pill-bg); padding: 4px 8px; border-radius: 6px; display: inline-block; }
+
+    /* Interactive BRD Upload & Demo Panel */
+    .demo-card {
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      border: 1.5px solid var(--blue-border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 24px;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06);
+    }
+    .demo-grid { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 18px; align-items: start; }
+    @media (max-width: 900px) { .demo-grid { grid-template-columns: 1fr; } }
+    .form-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center; }
+    .form-row input[type="text"], .form-row input[type="email"] {
+      flex: 1;
+      min-width: 150px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.85rem;
+    }
+    .drop-zone {
+      border: 1.5px dashed var(--blue-border);
+      border-radius: 10px;
+      background: var(--blue-soft);
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.84rem;
+      color: #1e40af;
+    }
+    textarea.brd-input {
+      width: 100%;
+      min-height: 150px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.8rem;
+      resize: vertical;
+      background: #ffffff;
+      color: var(--text);
+    }
+    .gate-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #78350f;
+      background: var(--amber-soft);
+      border: 1px solid var(--amber-border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      margin: 10px 0;
+    }
+    .demo-result-box {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 0.83rem;
+    }
+    .issue-action-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .issue-action-row:last-child { border-bottom: none; }
     pre.cve-box {
       margin: 12px 0 0;
       padding: 12px;
@@ -510,6 +627,142 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="k-label">CodeMender CVE PRs</div>
         <div class="k-val" id="kpi-sec-prs">-</div>
         <div class="k-sub">Scoped agent/sec-* branches</div>
+      </div>
+    </section>
+
+    <!-- Live Demo: Upload BRD & Trigger Workflow -->
+    <div class="section-head">
+      <h2>Live Demo — Upload a Business Requirements Document (BRD)</h2>
+      <span>Gate 1 (Approve BRD) → Create SSM Issues → Gate 2 (1-Click Dispatch to EGM Pipeline)</span>
+    </div>
+    <section class="demo-card" aria-label="Upload BRD Demo">
+      <div class="demo-grid">
+        <div>
+          <div class="drop-zone">
+            <span><strong>Upload BRD (.md or .txt)</strong> containing <code>## REQ-NNN: &lt;title&gt;</code> sections</span>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input id="brd-file-input" type="file" accept=".md,.txt,text/markdown,text/plain" style="font-size:0.78rem;" />
+              <button id="load-sample-btn" type="button">Load Sample BRD</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <input id="brd-doc-id" type="text" value="BRD-DEMO-UI" placeholder="Document ID (e.g., BRD-WEBAPP-002)" />
+            <input id="brd-rev-id" type="text" value="v1" placeholder="Revision (e.g., v1)" style="max-width:110px;" />
+            <input id="brd-approver" type="email" value="admin@zhenyangbai.altostrat.com" placeholder="Approver Email" />
+          </div>
+          <textarea id="brd-markdown" class="brd-input" placeholder="Upload a .md BRD file above, paste Markdown here, or click 'Load Sample BRD'..."></textarea>
+          <label class="gate-check">
+            <input id="brd-gate1-confirm" type="checkbox" />
+            <span>Human Gate 1: I confirm this BRD is approved to create tracked Secure Source Manager issues.</span>
+          </label>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;">
+            <button id="brd-dryrun-btn" type="button">Dry-Run Parse</button>
+            <button id="brd-submit-btn" class="primary" type="button">Convert BRD → Create SSM Issues</button>
+          </div>
+        </div>
+        <div class="demo-result-box">
+          <div style="font-weight:700;margin-bottom:6px;">Workflow Output &amp; Gate 2 Dispatch</div>
+          <div id="brd-result-summary" style="color:var(--subtle);margin-bottom:8px;">
+            Upload or load a BRD on the left to convert requirements into SSM issues, then authorize any issue below to watch Carbon → Goldfish → Neon → Helium build a live PR.
+          </div>
+          <div id="brd-issues-list"></div>
+          <pre id="brd-raw-output" class="cve-box" hidden></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Meet the Agents & MCP Servers (with Custom Inline SVG Icons) -->
+    <div class="section-head">
+      <h2>Meet the Agents &amp; MCP Servers</h2>
+      <span>Each specialist has a focused role, model tier, and hard IAM / scope guardrail</span>
+    </div>
+    <section class="roster-grid" aria-label="Agents and MCP Servers">
+      <div class="agent-card">
+        <div class="agent-icon ic-blue" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/><line x1="9" y1="11" x2="13" y2="11"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">BRD Intake Agent</span><span class="mono-pill">gemini-4-neon</span></div>
+          <p class="agent-role">Validates approved Google Doc or Markdown BRDs, parses <code>REQ-NNN</code> blocks, and upserts tracked SSM issues via <code>brd-converter</code>.</p>
+          <span class="agent-guard">Gate 1: Fails closed unless approval == APPROVED</span>
+        </div>
+      </div>
+
+      <div class="agent-card">
+        <div class="agent-icon ic-purple" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">Carbon — Architecture Planner</span><span class="mono-pill">gemini-4-carbon</span></div>
+          <p class="agent-role">Reads the SSM issue and repository code to produce a crisp, verifiable implementation spec and acceptance checklist.</p>
+          <span class="agent-guard">Read-only · Cannot push branches or open PRs</span>
+        </div>
+      </div>
+
+      <div class="agent-card">
+        <div class="agent-icon ic-amber" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">Goldfish — Fresh-Context Critics</span><span class="mono-pill">carbon + helium</span></div>
+          <p class="agent-role">Two parallel reviewers (Design Critic &amp; Readiness Auditor) inspect the spec with zero prior chat bias before any code is written.</p>
+          <span class="agent-guard">include_contents=&quot;none&quot; · Fresh context</span>
+        </div>
+      </div>
+
+      <div class="agent-card">
+        <div class="agent-icon ic-sky" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">Neon — Autonomous Coder</span><span class="mono-pill">gemini-4-neon</span></div>
+          <p class="agent-role">Implements production code on a scoped <code>agent/&lt;issue&gt;-&lt;slug&gt;</code> branch and opens a PR with <code>Fixes: #N</code>.</p>
+          <span class="agent-guard">src/** only · Blocked from tests/** &amp; main</span>
+        </div>
+      </div>
+
+      <div class="agent-card">
+        <div class="agent-icon ic-teal" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v5.5L5.2 17.6A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.8-2.9L14 8.5V3"/><path d="M8.5 14h7"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">Helium — Independent Tester</span><span class="mono-pill">gemini-helium</span></div>
+          <p class="agent-role">Fresh-eyes Goldfish tester that authors independent black-box tests and verifies CI &amp; preview E2E in a bounded loop (≤3 retries).</p>
+          <span class="agent-guard">tests/** only · Prevents assertion softening</span>
+        </div>
+      </div>
+
+      <div class="agent-card">
+        <div class="agent-icon ic-red" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">CodeMender — Security Agent</span><span class="mono-pill">gemini-4-neon</span></div>
+          <p class="agent-role">Triggered after every release &amp; nightly at 02:00 UTC. Audits Artifact Analysis for fixable HIGH/CRITICAL CVEs and opens <code>agent/sec-*</code> fix PRs.</p>
+          <span class="agent-guard">Loop-safe · Deduplicated · Gate 3 required</span>
+        </div>
+      </div>
+
+      <div class="agent-card">
+        <div class="agent-icon ic-emerald" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">Verification Agent — SLO Gate</span><span class="mono-pill">gemini-4-carbon</span></div>
+          <p class="agent-role">Runs during Cloud Deploy staging canary to inspect HTTP probes, error logs, and latency metrics before recommending Promote or Rollback.</p>
+          <span class="agent-guard">Read-only · Zero prod roles · Fails closed</span>
+        </div>
+      </div>
+
+      <div class="agent-card">
+        <div class="agent-icon ic-slate" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="6" rx="2"/><rect x="2" y="15" width="20" height="6" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+        </div>
+        <div class="agent-body">
+          <div class="agent-head"><span class="agent-name">SSM MCP Server &amp; Status Agent</span><span class="mono-pill">Streamable MCP</span></div>
+          <p class="agent-role">Scoped MCP gateway exposing read-only SSM issues, pull requests, and branch guardrail validation to status agents and Gemini Enterprise.</p>
+          <span class="agent-guard">Read-only MCP · zy-af-ssm-mcp.cloud.run/mcp</span>
+        </div>
       </div>
     </section>
 
@@ -871,6 +1124,140 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
     }
 
+    const SAMPLE_BRD = [
+      "# Business Requirements Document (BRD): Team Task Board Enhancement",
+      "",
+      "## REQ-005: Task Priority Badge & High-Priority Filter",
+      "",
+      "### Business Requirement",
+      "Allow users to tag tasks with a priority (`low`, `medium`, `high`) and highlight high-priority items visually on the Team Task Board.",
+      "",
+      "### Acceptance Criteria",
+      "- Task cards display a clean priority pill (`low`, `medium`, `high`, defaulting to `medium`).",
+      "- Users can select priority in the Add Task form and filter high-priority tasks.",
+      "- Unit tests verify default priority handling and backward compatibility.",
+    ].join("\\n");
+
+    document.getElementById("load-sample-btn").addEventListener("click", () => {
+      document.getElementById("brd-markdown").value = SAMPLE_BRD;
+      document.getElementById("brd-doc-id").value = "BRD-WEBAPP-002";
+      document.getElementById("brd-rev-id").value = "v1";
+      setBanner("Loaded sample BRD (REQ-005). Check Human Gate 1 to convert to an SSM issue.", "ok");
+    });
+
+    document.getElementById("brd-file-input").addEventListener("change", async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      document.getElementById("brd-markdown").value = text;
+      const base = file.name.replace(/\\.[^.]+$/, "").toUpperCase().replace(/[^A-Z0-9_-]+/g, "-");
+      if (base) document.getElementById("brd-doc-id").value = base;
+      setBanner("Loaded file: " + file.name + " (" + text.length + " chars)", "ok");
+    });
+
+    async function dispatchIssue(issueNumber, btnEl) {
+      const approver = document.getElementById("brd-approver").value.trim() || "admin@zhenyangbai.altostrat.com";
+      btnEl.disabled = true;
+      btnEl.textContent = "Running EGM Pipeline...";
+      setBanner("Dispatched Issue #" + issueNumber + " to Agent Factory (Carbon → Goldfish → Neon → Helium). Refreshing leases...", "ok");
+      try {
+        const res = await fetch("/webhook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            repository: "app",
+            issue_number: issueNumber,
+            actor: approver,
+            labels: ["agent-ready"],
+            trigger: "webhook",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "HTTP " + res.status);
+        btnEl.textContent = "Completed (" + (data.run_id || "ok") + ")";
+        setBanner("Issue #" + issueNumber + " completed! Check SSM for the newly opened PR.", "ok");
+        loadDashboard();
+      } catch (err) {
+        btnEl.disabled = false;
+        btnEl.textContent = "Retry Dispatch #" + issueNumber;
+        setBanner("Dispatch #" + issueNumber + ": " + err.message + " (note: long runs continue in background — check Firestore leases below).", "error");
+        loadDashboard();
+      }
+    }
+
+    async function submitBrd(dryRun) {
+      const docId = document.getElementById("brd-doc-id").value.trim();
+      const revId = document.getElementById("brd-rev-id").value.trim() || "v1";
+      const approver = document.getElementById("brd-approver").value.trim();
+      const markdown = document.getElementById("brd-markdown").value;
+      const approved = document.getElementById("brd-gate1-confirm").checked;
+      const summary = document.getElementById("brd-result-summary");
+      const listRoot = document.getElementById("brd-issues-list");
+      const rawBox = document.getElementById("brd-raw-output");
+
+      if (!markdown.trim()) {
+        setBanner("Please upload a BRD file, paste Markdown, or click 'Load Sample BRD' first.", "error");
+        return;
+      }
+      if (!approved) {
+        setBanner("Human Gate 1 required: please check the BRD approval confirmation box.", "error");
+        return;
+      }
+
+      summary.textContent = dryRun ? "Validating BRD blocks..." : "Converting approved BRD into Secure Source Manager issues...";
+      listRoot.replaceChildren();
+      rawBox.hidden = true;
+
+      try {
+        const res = await fetch("/brd-intake", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            doc_id: docId,
+            doc_revision_id: revId,
+            approver_email: approver,
+            approval_confirmed: approved,
+            markdown_body: markdown,
+            dry_run: dryRun,
+          }),
+        });
+        const data = await res.json();
+        rawBox.hidden = false;
+        rawBox.textContent = JSON.stringify(data, null, 2);
+        if (!res.ok) throw new Error(data.detail || "HTTP " + res.status);
+
+        if (dryRun) {
+          summary.textContent = "Dry-run valid! Parsed requirements: " + (data.requirements || []).join(", ");
+          setBanner("Dry-run succeeded — ready to create SSM issues.", "ok");
+          return;
+        }
+
+        const results = data.results || [];
+        summary.textContent = "Converted " + results.length + " requirement(s). Click Dispatch (Gate 2) on any open issue below to trigger the EGM Pipeline:";
+        const openIssues = data.open_issues || [];
+        for (const iss of openIssues) {
+          const row = document.createElement("div");
+          row.className = "issue-action-row";
+          const label = document.createElement("span");
+          label.textContent = "#" + iss.issue_number + " — " + iss.title;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "primary";
+          btn.textContent = "Gate 2: Dispatch #" + iss.issue_number;
+          btn.addEventListener("click", () => dispatchIssue(iss.issue_number, btn));
+          row.append(label, btn);
+          listRoot.appendChild(row);
+        }
+        setBanner("BRD converted to SSM issues! Ready for Human Gate 2 dispatch.", "ok");
+        loadDashboard();
+      } catch (err) {
+        summary.textContent = "Conversion failed: " + err.message;
+        setBanner("BRD conversion error: " + err.message, "error");
+      }
+    }
+
+    document.getElementById("brd-dryrun-btn").addEventListener("click", () => submitBrd(true));
+    document.getElementById("brd-submit-btn").addEventListener("click", () => submitBrd(false));
     document.getElementById("refresh-btn").addEventListener("click", loadDashboard);
     document.getElementById("repo-select").addEventListener("change", loadDashboard);
     document.getElementById("codemender-btn").addEventListener("click", runCodeMenderDryRun);
