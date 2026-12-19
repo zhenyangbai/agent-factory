@@ -192,3 +192,36 @@ def test_brd_intake_enforces_gate1_and_req_blocks():
             )
         )
     assert exc2.value.status_code == 400
+
+
+def test_build_next_brd_sample_increments_req_and_skips_built_features():
+    dispatcher = _load_dispatcher_module()
+    existing = [
+        {"title": "[REQ-004] Clear Filters Button", "body": ""},
+        {"title": "[REQ-005] Task Priority Badge & High-Priority Filter", "body": ""},
+    ]
+    sample0 = dispatcher.build_next_brd_sample(existing, offset=0)
+    sample1 = dispatcher.build_next_brd_sample(existing, offset=1)
+
+    assert sample0["req_id"] == "REQ-006"
+    assert sample0["doc_id"] == "BRD-WEBAPP-006"
+    assert "## REQ-006:" in sample0["markdown_body"]
+    assert "Priority" not in sample0["title"]
+    assert sample1["req_id"] == "REQ-006"
+    assert sample1["title"] != sample0["title"]
+
+
+def test_parse_agent_engine_events_records_per_agent_tools():
+    dispatcher = _load_dispatcher_module()
+    raw = [
+        'data: {"author":"carbon_planner","content":{"parts":[{"function_call":{"name":"get_ssm_issue"}}]}}',
+        'data: {"author":"neon_coder","content":{"parts":[{"function_call":{"name":"push_agent_branch_commit"}}]}}',
+        'data: {"author":"helium_tester","content":{"parts":[{"function_call":{"name":"trigger_pr_verification"}}]}}',
+    ]
+    parsed = dispatcher._parse_agent_engine_events(raw)
+    assert parsed["agents_invoked"] == ["carbon_planner", "neon_coder", "helium_tester"]
+    assert parsed["agent_tools"] == {
+        "carbon_planner": ["get_ssm_issue"],
+        "neon_coder": ["push_agent_branch_commit"],
+        "helium_tester": ["trigger_pr_verification"],
+    }

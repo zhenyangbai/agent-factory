@@ -708,7 +708,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <span><strong>Upload BRD (.md or .txt)</strong> containing <code>## REQ-NNN: &lt;title&gt;</code> sections</span>
             <div style="display:flex;gap:8px;align-items:center;">
               <input id="brd-file-input" type="file" accept=".md,.txt,text/markdown,text/plain" style="font-size:0.78rem;" />
-              <button id="load-sample-btn" type="button">Load Sample BRD</button>
+              <button id="load-sample-btn" type="button">Generate Next Feature BRD</button>
             </div>
           </div>
           <div class="form-row">
@@ -1300,26 +1300,38 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
     }
 
-    const SAMPLE_BRD = [
-      "# Business Requirements Document (BRD): Team Task Board Enhancement",
-      "",
-      "## REQ-005: Task Priority Badge & High-Priority Filter",
-      "",
-      "### Business Requirement",
-      "Allow users to tag tasks with a priority (`low`, `medium`, `high`) and highlight high-priority items visually on the Team Task Board.",
-      "",
-      "### Acceptance Criteria",
-      "- Task cards display a clean priority pill (`low`, `medium`, `high`, defaulting to `medium`).",
-      "- Users can select priority in the Add Task form and filter high-priority tasks.",
-      "- Unit tests verify default priority handling and backward compatibility.",
-    ].join("\\n");
+    let sampleOffset = 0;
 
-    document.getElementById("load-sample-btn").addEventListener("click", () => {
-      document.getElementById("brd-markdown").value = SAMPLE_BRD;
-      document.getElementById("brd-doc-id").value = "BRD-WEBAPP-002";
-      document.getElementById("brd-rev-id").value = "v1";
-      setBanner("Loaded sample BRD (REQ-005). Check Human Gate 1 to convert to an SSM issue.", "ok");
-    });
+    async function loadNextDynamicBrd() {
+      const btn = document.getElementById("load-sample-btn");
+      const repo = document.getElementById("repo-select").value || "app";
+      btn.disabled = true;
+      const origLabel = btn.textContent;
+      btn.textContent = "Generating...";
+      try {
+        const res = await fetch(
+          "/next-brd-sample?repository=" + encodeURIComponent(repo) + "&offset=" + encodeURIComponent(sampleOffset)
+        );
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        document.getElementById("brd-markdown").value = data.markdown_body || "";
+        document.getElementById("brd-doc-id").value = data.doc_id || "BRD-WEBAPP-NEXT";
+        document.getElementById("brd-rev-id").value = data.doc_revision_id || "v1";
+        document.getElementById("brd-gate1-confirm").checked = false;
+        sampleOffset += 1;
+        setBanner(
+          "Generated incremental BRD " + data.req_id + ": " + data.title + " (click again to cycle ideas, or check Gate 1 to submit).",
+          "ok"
+        );
+      } catch (err) {
+        setBanner("Failed to generate next BRD: " + err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origLabel;
+      }
+    }
+
+    document.getElementById("load-sample-btn").addEventListener("click", loadNextDynamicBrd);
 
     document.getElementById("brd-file-input").addEventListener("change", async (ev) => {
       const file = ev.target.files && ev.target.files[0];
@@ -1425,6 +1437,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           listRoot.appendChild(row);
         }
         setBanner("BRD converted to SSM issues! Ready for Human Gate 2 dispatch.", "ok");
+        sampleOffset = 0;
         loadDashboard();
       } catch (err) {
         summary.textContent = "Conversion failed: " + err.message;

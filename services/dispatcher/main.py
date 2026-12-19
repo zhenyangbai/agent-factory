@@ -703,3 +703,216 @@ def brd_intake_proxy(req: BrdIntakeRequest) -> dict[str, Any]:
             open_issues = []
 
     return {**data, "open_issues": open_issues[:10]}
+
+
+INCREMENTAL_FEATURE_CATALOG: list[dict[str, Any]] = [
+    {
+        "slug": "priority-badge",
+        "match_keywords": ("priority",),
+        "title": "Task Priority Badge & High-Priority Filter",
+        "requirement": (
+            "Allow users to tag tasks with a priority (`low`, `medium`, `high`) and highlight "
+            "high-priority items visually on the Team Task Board."
+        ),
+        "criteria": [
+            "Task cards display a clean priority pill (`low`, `medium`, `high`, defaulting to `medium`).",
+            "Users can select priority in the Add Task form and filter high-priority tasks.",
+            "Unit tests verify default priority handling and backward compatibility with existing tasks.",
+        ],
+    },
+    {
+        "slug": "quick-search",
+        "match_keywords": ("search",),
+        "title": "Live Task Search Bar",
+        "requirement": (
+            "Add a live search input above the Team Task Board so users can instantly filter "
+            "tasks by title or description without reloading the page."
+        ),
+        "criteria": [
+            "A search input filters visible task cards case-insensitively as the user types.",
+            "Includes a clear button and displays a friendly empty-state message when no tasks match.",
+            "Unit tests verify `/api/tasks` supports optional `?q=` query filtering alongside status filters.",
+        ],
+    },
+    {
+        "slug": "due-date-overdue",
+        "match_keywords": ("due date", "overdue"),
+        "title": "Task Due Date & Overdue Indicator",
+        "requirement": (
+            "Allow users to attach an optional due date (`YYYY-MM-DD`) to tasks and visually "
+            "flag overdue open tasks on the board."
+        ),
+        "criteria": [
+            "Add Task form includes an optional date picker persisted as `due_date` on the task model.",
+            "Task cards display the formatted due date and highlight past-due non-done tasks in amber/red.",
+            "Unit tests validate `due_date` persistence, optional null handling, and invalid date rejection (422).",
+        ],
+    },
+    {
+        "slug": "progress-bar",
+        "match_keywords": ("progress bar", "completion progress"),
+        "title": "Board Completion Progress Bar & Summary Counter",
+        "requirement": (
+            "Display a live completion progress bar at the top of the Team Task Board summarizing "
+            "how many tasks are `todo`, `in_progress`, and `done`."
+        ),
+        "criteria": [
+            "Header displays live counts (`X of Y tasks done (Z%)`) and a visual progress bar.",
+            "Progress bar updates immediately whenever a task is created, updated, or deleted.",
+            "Unit tests verify `/api/tasks` response and shell HTML include the progress summary container.",
+        ],
+    },
+    {
+        "slug": "assignee-filter",
+        "match_keywords": ("assignee", "owner"),
+        "title": "Task Assignee Tag & Owner Filter",
+        "requirement": (
+            "Allow users to assign an optional owner name to each task and filter the board "
+            "by assignee."
+        ),
+        "criteria": [
+            "Add Task form supports an optional `assignee` text input persisted on the task.",
+            "Task cards render an assignee pill with initials and a filter selector shows all active owners.",
+            "Unit tests verify creating, updating, and filtering tasks by `assignee`.",
+        ],
+    },
+    {
+        "slug": "dark-mode",
+        "match_keywords": ("dark mode", "theme toggle"),
+        "title": "Light / Dark Theme Toggle",
+        "requirement": (
+            "Add a 1-click Light / Dark mode toggle button in the Team Task Board header that "
+            "persists the user's preference across reloads."
+        ),
+        "criteria": [
+            "Header includes an accessible theme toggle button switching between light and dark CSS variables.",
+            "Selected theme is saved in `localStorage` and restored on page load without layout shift.",
+            "Unit tests verify the theme toggle control and dark theme CSS rules are served cleanly.",
+        ],
+    },
+    {
+        "slug": "csv-export",
+        "match_keywords": ("csv", "export"),
+        "title": "Export Visible Tasks to CSV",
+        "requirement": (
+            "Add an Export CSV button so team leads can download the current task board as a "
+            "spreadsheet-ready CSV file."
+        ),
+        "criteria": [
+            "Backend exposes `GET /api/tasks/export.csv` returning `text/csv` with proper RFC-4180 escaping.",
+            "UI toolbar includes an `Export CSV` button triggering a clean file download (`team-tasks.csv`).",
+            "Unit tests verify CSV header row, escaping of commas/quotes, and non-empty response.",
+        ],
+    },
+    {
+        "slug": "sort-controls",
+        "match_keywords": ("sort",),
+        "title": "Task Board Sorting Controls",
+        "requirement": (
+            "Allow users to sort tasks on the Team Task Board by newest first, oldest first, "
+            "or alphabetically by title."
+        ),
+        "criteria": [
+            "Toolbar includes a Sort dropdown (`Newest`, `Oldest`, `Title A-Z`) that reorders displayed cards.",
+            "Backend `GET /api/tasks` supports optional `?sort=created_desc|created_asc|title_asc`.",
+            "Unit tests verify deterministic ordering for each sort mode.",
+        ],
+    },
+    {
+        "slug": "inline-edit",
+        "match_keywords": ("inline", "rename"),
+        "title": "Inline Task Title Quick-Edit",
+        "requirement": (
+            "Allow users to quickly edit a task's title directly on its card without deleting "
+            "and recreating the task."
+        ),
+        "criteria": [
+            "Each task card has a compact Edit button that turns the title into an inline input with Save/Cancel.",
+            "Saving sends `PATCH /api/tasks/{id}` and updates the card in place with validation for empty titles.",
+            "Unit tests verify `PATCH /api/tasks/{id}` updates the title and rejects blank titles with 422.",
+        ],
+    },
+    {
+        "slug": "category-tags",
+        "match_keywords": ("tag", "label"),
+        "title": "Task Category Tags & Click-to-Filter",
+        "requirement": (
+            "Support optional short category tags (e.g., `ui`, `api`, `ops`) on tasks so teams "
+            "can group and filter related work."
+        ),
+        "criteria": [
+            "Task model accepts an optional `tags` list (defaulting to `[]`) and renders each tag as a chip.",
+            "Clicking a tag chip filters the board to tasks carrying that tag, with a clear-filter option.",
+            "Unit tests verify tag normalization, persistence, and backward compatibility.",
+        ],
+    },
+]
+
+
+def build_next_brd_sample(existing_issues: list[dict[str, Any]], offset: int = 0) -> dict[str, Any]:
+    """Generate the next incremental REQ-NNN BRD based on existing SSM issues."""
+    import re
+
+    max_req = 4
+    existing_text_parts: list[str] = []
+    for item in existing_issues:
+        title = str(item.get("title") or "")
+        body = str(item.get("body") or "")
+        existing_text_parts.append(title.lower())
+        for m in re.findall(r"\bREQ-(\d{3,})\b", f"{title}\n{body}", flags=re.IGNORECASE):
+            max_req = max(max_req, int(m))
+
+    next_num = max_req + 1
+    existing_blob = "\n".join(existing_text_parts)
+
+    remaining = [
+        feat
+        for feat in INCREMENTAL_FEATURE_CATALOG
+        if not any(kw in existing_blob for kw in feat["match_keywords"])
+    ]
+    pool = remaining if remaining else INCREMENTAL_FEATURE_CATALOG
+    chosen = pool[offset % len(pool)]
+
+    req_id = f"REQ-{next_num:03d}"
+    doc_id = f"BRD-WEBAPP-{next_num:03d}"
+    criteria_lines = "\n".join(f"- {c}" for c in chosen["criteria"])
+    markdown_body = (
+        f"# Business Requirements Document (BRD): Team Task Board Incremental Feature\n\n"
+        f"## {req_id}: {chosen['title']}\n\n"
+        f"### Business Requirement\n"
+        f"{chosen['requirement']}\n\n"
+        f"### Acceptance Criteria\n"
+        f"{criteria_lines}\n"
+    )
+    return {
+        "req_id": req_id,
+        "doc_id": doc_id,
+        "doc_revision_id": "v1",
+        "title": chosen["title"],
+        "remaining_catalog_count": len(remaining),
+        "markdown_body": markdown_body,
+    }
+
+
+@app.get("/next-brd-sample")
+def get_next_brd_sample(repository: str = "app", offset: int = 0) -> dict[str, Any]:
+    """Dynamically synthesize the next incremental REQ-NNN BRD from live SSM issue history."""
+    if repository not in ALLOWED_REPOS:
+        raise HTTPException(status_code=400, detail=f"Repository '{repository}' is not allowed")
+
+    issues: list[dict[str, Any]] = []
+    ssm_url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/issues"
+    )
+    try:
+        resp = requests.get(ssm_url, headers=_adc_headers(), timeout=15)
+        if resp.status_code < 300:
+            issues = resp.json().get("issues", [])
+    except Exception:
+        issues = []
+
+    return {
+        "repository": repository,
+        **build_next_brd_sample(issues, offset=max(0, int(offset))),
+    }
