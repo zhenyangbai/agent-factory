@@ -245,3 +245,37 @@ def test_push_scoped_branch_commit_fallback_uses_clean_directory(monkeypatch):
     assert clone_targets[0] != clone_targets[1]
     assert clone_targets[0].name == "existing"
     assert clone_targets[1].name == "main"
+
+
+def test_dual_track_app_manifest_and_eval_schemas(tmp_path):
+    import json
+    from pathlib import Path
+    import pytest
+    from agents.factory.tools import load_app_manifest, plan_verification
+
+    assert load_app_manifest(tmp_path / "missing.yaml")["app_type"] == "traditional"
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("app_type: invalid\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsupported app_type"):
+        load_app_manifest(bad)
+
+    repo_root = Path(__file__).resolve().parents[2]
+    manifest = load_app_manifest(repo_root / ".agents" / "app.yaml")
+    assert manifest["app_type"] == "agentic"
+    assert plan_verification({"app_type": "traditional"}, ["agents/a.py"], "pr").run_eval_smoke is False
+    assert plan_verification(manifest, ["agents/factory/agent.py"], "pr").run_eval_smoke is True
+    assert plan_verification(manifest, ["README.md"], "pr").run_eval_smoke is False
+    assert plan_verification(manifest, ["README.md"], "staging").run_eval_full is True
+
+    config_raw = (repo_root / "evals" / "eval_config.json").read_text(encoding="utf-8")
+    evalset_raw = (repo_root / "evals" / "smoke.evalset.json").read_text(encoding="utf-8")
+    assert "criteria" in json.loads(config_raw)
+    assert len(json.loads(evalset_raw)["eval_cases"]) >= 5
+    try:
+        from google.adk.evaluation.eval_config import EvalConfig
+        from google.adk.evaluation.eval_set import EvalSet
+        EvalConfig.model_validate_json(config_raw)
+        EvalSet.model_validate_json(evalset_raw)
+    except ImportError:
+        pass

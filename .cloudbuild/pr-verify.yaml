@@ -1,5 +1,6 @@
 # Pull request verification pipeline running in Cloud Build Private Pool.
-# Enforces deterministic tool tests + trusted-base headless AI review (origin/main).
+# Enforces deterministic tool tests + conditional dual-track agentic eval gate
+# + trusted-base headless AI review (all policies loaded from origin/main).
 options:
   logging: CLOUD_LOGGING_ONLY
   pool:
@@ -8,6 +9,7 @@ options:
 substitutions:
   _QUOTA_PROJECT: zy-af-app-staging
   _REVIEW_MODEL: gemini-4-neon
+  _RUN_LIVE_EVALS: "true"
 
 steps:
   - id: unit-tests
@@ -20,6 +22,72 @@ steps:
       - |
         pip install --quiet pytest pyyaml
         pytest tests/tools -v
+
+  - id: agentic-eval-gate
+    name: python:3.12-slim
+    entrypoint: bash
+    env:
+      - GOOGLE_GENAI_USE_VERTEXAI=TRUE
+      - GOOGLE_CLOUD_PROJECT=${_QUOTA_PROJECT}
+      - GOOGLE_CLOUD_LOCATION=global
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        pip install --quiet pyyaml
+
+        # Load app contract and eval thresholds strictly from trusted origin/main
+        git fetch origin main --depth=1 || true
+        if git rev-parse --verify origin/main >/dev/null 2>&1; then
+          git show origin/main:.agents/app.yaml > /tmp/trusted-app.yaml 2>/dev/null || true
+          git show origin/main:evals/eval_config.json > /tmp/trusted-eval_config.json 2>/dev/null || true
+          CHANGED_FILES=$(git diff --name-only origin/main...HEAD || true)
+        else
+          [ -f .agents/app.yaml ] && cp .agents/app.yaml /tmp/trusted-app.yaml || true
+          [ -f evals/eval_config.json ] && cp evals/eval_config.json /tmp/trusted-eval_config.json || true
+          CHANGED_FILES=""
+        fi
+
+        # Fallback if trusted eval_config.json does not exist yet on origin/main
+        if [ ! -s /tmp/trusted-eval_config.json ] && [ -f evals/eval_config.json ]; then
+          cp evals/eval_config.json /tmp/trusted-eval_config.json
+        fi
+
+        SHOULD_EVAL=$(CHANGED_FILES="$CHANGED_FILES" python3 - <<'PY'
+        import os
+        from agents.factory.tools import load_app_manifest, plan_verification
+
+        manifest = load_app_manifest("/tmp/trusted-app.yaml")
+        raw = os.environ.get("CHANGED_FILES", "").strip()
+        changed = [line.strip() for line in raw.splitlines() if line.strip()] or None
+        plan = plan_verification(manifest, changed_files=changed, stage="pr")
+        print(f"PLAN: {plan.reason}", flush=True)
+        print("RUN_EVAL=true" if plan.run_eval_smoke else "RUN_EVAL=false")
+        PY
+        )
+        echo "$SHOULD_EVAL"
+        if ! echo "$SHOULD_EVAL" | grep -q "RUN_EVAL=true"; then
+          echo "Skipping agentic eval gate."
+          exit 0
+        fi
+
+        pip install --quiet "google-adk>=1.0.0"
+        if [ "${_RUN_LIVE_EVALS}" = "true" ]; then
+          adk eval agents/factory evals/smoke.evalset.json \
+            --config_file_path /tmp/trusted-eval_config.json \
+            --print_detailed_results
+        else
+          echo "Validating eval schemas (live model calls disabled via _RUN_LIVE_EVALS=false)..."
+          python3 -c "
+        from pathlib import Path
+        from google.adk.evaluation.eval_config import EvalConfig
+        from google.adk.evaluation.eval_set import EvalSet
+        EvalConfig.model_validate_json(Path('/tmp/trusted-eval_config.json').read_text())
+        EvalSet.model_validate_json(Path('evals/smoke.evalset.json').read_text())
+        print('Eval schemas valid.')
+        "
+        fi
 
   - id: trusted-base-ai-review
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
