@@ -417,8 +417,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       align-items: flex-start;
       gap: 6px;
     }
-    .flow-arrow { color: #94a3b8; font-size: 0.78rem; font-weight: 700; margin-top: 6px; user-select: none; }
+    .flow-arrow { color: #94a3b8; font-size: 0.78rem; font-weight: 700; margin-top: 8px; user-select: none; }
+    .flow-arrow.arrow-active { color: #d97706; }
+    .flow-arrow.arrow-pending { color: #cbd5e1; }
     .agent-node {
+      appearance: none;
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
       display: inline-flex;
       flex-direction: column;
       align-items: flex-start;
@@ -428,6 +434,83 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       border: 1px solid var(--border);
       background: #ffffff;
       max-width: 240px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+    }
+    .agent-node:hover {
+      border-color: #93c5fd;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.1);
+      transform: translateY(-1px);
+    }
+    .agent-node:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    .agent-node.node-running {
+      border-color: #f59e0b;
+      background: #fffdf5;
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+      animation: node-glow 1.8s ease-in-out infinite;
+    }
+    .agent-node.node-running .step-dot {
+      animation: pulse-live 1.1s ease-in-out infinite;
+    }
+    .agent-node.node-failed {
+      border-color: #fca5a5;
+      background: #fef2f2;
+    }
+    .agent-node.node-pending {
+      border-style: dashed;
+      border-color: #cbd5e1;
+      background: #f8fafc;
+      opacity: 0.58;
+    }
+    .agent-node.node-pending:hover {
+      opacity: 0.88;
+    }
+    .agent-node.node-selected {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2.5px rgba(37, 99, 235, 0.24);
+      opacity: 1;
+    }
+    @keyframes node-glow {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28); }
+      50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.12); }
+    }
+    .node-head-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      width: 100%;
+    }
+    .node-live-badge {
+      font-size: 0.6rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: #f59e0b;
+      color: #ffffff;
+      text-transform: uppercase;
+    }
+    .node-state-icon {
+      font-size: 0.7rem;
+      font-weight: 800;
+      line-height: 1;
+    }
+    .node-state-icon.state-done { color: #16a34a; }
+    .node-state-icon.state-failed { color: #dc2626; }
+    .node-state-icon.state-pending { color: #94a3b8; }
+    .node-live-action {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.66rem;
+      color: #b45309;
+      background: #fef3c7;
+      border-radius: 5px;
+      padding: 2px 6px;
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .agent-step {
       display: inline-flex;
@@ -477,6 +560,87 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
     .tool-chip.tool-write { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }
     .tool-chip.tool-gate { background: #ecfdf5; border-color: #a7f3d0; color: #047857; font-weight: 600; }
+    .tool-chip.tool-running {
+      background: #fef3c7;
+      border-color: #f59e0b;
+      color: #92400e;
+      font-weight: 700;
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+    }
+    .stage-inspector {
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1.5px solid var(--blue-border);
+      background: #f8fafc;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06);
+    }
+    .stage-inspector-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .stage-inspector-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .stage-state-pill {
+      font-size: 0.66rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .stage-state-pill.st-running { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .stage-state-pill.st-done { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+    .stage-state-pill.st-failed { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .stage-state-pill.st-pending { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
+    .stage-inspector-meta {
+      font-size: 0.72rem;
+      color: var(--subtle);
+    }
+    .stage-close-btn {
+      appearance: none;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      cursor: pointer;
+    }
+    .stage-close-btn:hover { background: #f1f5f9; color: var(--text); }
+    .stage-inspector-desc {
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin: 5px 0 6px;
+    }
+    .stage-inspector-tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    .stage-empty-log {
+      font-size: 0.74rem;
+      color: var(--subtle);
+      background: #ffffff;
+      border: 1px dashed var(--border);
+      border-radius: 7px;
+      padding: 8px 10px;
+      margin-top: 4px;
+    }
+    .flow-hint {
+      font-size: 0.68rem;
+      color: var(--subtle);
+      margin-top: 4px;
+    }
     .run-title { font-weight: 700; color: var(--text); font-size: 0.84rem; margin-bottom: 2px; line-height: 1.3; }
     .run-title a { color: var(--blue); text-decoration: none; }
     .run-title a:hover { text-decoration: underline; }
@@ -699,16 +863,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <h1>Agent Factory on Google Cloud — From BRD to Production</h1>
         <p>Agents can create issues, branches, pull requests, and preview deployments. Merging to main and promoting to production always require a person.</p>
       </div>
-      <div class="toolbar">
-        <label for="repo-select" style="font-size:0.82rem;color:var(--subtle);font-weight:600;">Target Repo</label>
-        <select id="repo-select">
-          <option value="app" selected>app</option>
-          <option value="agent-factory">agent-factory</option>
-          <option value="sandbox">sandbox</option>
-        </select>
-        <button id="refresh-btn" class="primary" type="button">Refresh Live Data</button>
-        <button id="codemender-btn" class="sec" type="button">Dry-Run CodeMender</button>
-      </div>
     </header>
 
     <div id="status-banner" class="banner" hidden></div>
@@ -812,9 +966,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <!-- Live Trigger Telemetry + Guardrails -->
     <div class="grid-2">
       <section class="card">
-        <h3>Runs by Trigger &amp; CodeMender Dry-Run</h3>
+        <h3>Runs by Trigger</h3>
         <div id="trigger-bars" style="color:var(--subtle);font-size:0.84rem;">Loading...</div>
-        <pre id="codemender-output" class="cve-box" hidden></pre>
       </section>
       <section class="guardrails-card">
         <h3>Key Security &amp; Reliability Guardrails</h3>
@@ -1190,20 +1343,30 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
 
     const AGENT_META = {
-      agent_factory_orchestrator: { label: "Neon Router", cls: "a-router" },
-      brd_intake_agent: { label: "BRD Intake", cls: "a-neon" },
-      carbon_planner: { label: "Carbon Planner", cls: "a-carbon" },
-      goldfish_design_critic: { label: "Goldfish Design", cls: "a-goldfish" },
-      goldfish_readiness_auditor: { label: "Goldfish Readiness", cls: "a-goldfish" },
-      plan_refiner: { label: "Plan Refiner", cls: "a-refiner" },
-      neon_coder: { label: "Neon Coder", cls: "a-neon" },
-      helium_tester: { label: "Helium Tester", cls: "a-tester" },
-      hydrogen_tester: { label: "Helium/Hydrogen Tester", cls: "a-tester" },
-      codemender_agent: { label: "CodeMender", cls: "a-sec" },
-      factory_status_agent: { label: "Status Agent", cls: "a-router" },
-      quick_planner: { label: "Quick Planner", cls: "a-carbon" },
-      quick_tester: { label: "Quick Tester", cls: "a-tester" },
+      agent_factory_orchestrator: { label: "Neon Router", cls: "a-router", desc: "Routes the incoming issue to the EGM planning, coding, and testing pipeline." },
+      brd_intake_agent: { label: "BRD Intake", cls: "a-neon", desc: "Validates Gate 1 approval and converts BRD REQ blocks into SSM issues." },
+      carbon_planner: { label: "Carbon Planner", cls: "a-carbon", desc: "Reads the SSM issue and repository files to author a concrete implementation plan." },
+      goldfish_design_critic: { label: "Goldfish Design", cls: "a-goldfish", desc: "Fresh-context review of the architectural design, edge cases, and blast radius." },
+      goldfish_readiness_auditor: { label: "Goldfish Readiness", cls: "a-goldfish", desc: "Validates branch naming, scope, and readiness gates before implementation." },
+      plan_refiner: { label: "Plan Refiner", cls: "a-refiner", desc: "Incorporates Goldfish review feedback into the finalized build plan." },
+      neon_coder: { label: "Neon Coder", cls: "a-neon", desc: "Implements production code (src/**), pushes commits, and opens the SSM pull request." },
+      helium_tester: { label: "Helium Tester", cls: "a-tester", desc: "Writes independent tests (tests/**), triggers CI verification, and checks staging readiness." },
+      hydrogen_tester: { label: "Helium/Hydrogen Tester", cls: "a-tester", desc: "Writes independent tests (tests/**), triggers CI verification, and checks staging readiness." },
+      codemender_agent: { label: "CodeMender", cls: "a-sec", desc: "Audits Artifact Analysis CVEs and opens scoped security remediation PRs." },
+      factory_status_agent: { label: "Status Agent", cls: "a-router", desc: "Queries live Agent Factory metrics, leases, and SSM status." },
+      quick_planner: { label: "Quick Planner", cls: "a-carbon", desc: "Fast-path planning for lightweight repository changes." },
+      quick_tester: { label: "Quick Tester", cls: "a-tester", desc: "Fast-path verification and staging readiness checks." },
     };
+
+    const EGM_PIPELINE_ORDER = [
+      "agent_factory_orchestrator",
+      "carbon_planner",
+      "goldfish_design_critic",
+      "goldfish_readiness_auditor",
+      "plan_refiner",
+      "neon_coder",
+      "hydrogen_tester",
+    ];
 
     const WRITE_TOOLS = new Set([
       "push_agent_branch_commit",
@@ -1267,8 +1430,164 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
 
     const expandedLogIds = new Set();
+    const selectedStageByLease = new Map();
     let lastLeasesSig = "";
     let pollTimerId = null;
+
+    function buildWorkflowStages(item) {
+      const st = item.status || "UNKNOWN";
+      const invoked = [...(item.agents_invoked || [])];
+      if (st === "IN_PROGRESS" && item.current_agent && !invoked.includes(item.current_agent)) {
+        invoked.push(item.current_agent);
+      }
+
+      const stages = invoked.map((a, idx) => {
+        let state = "done";
+        if (st === "IN_PROGRESS") {
+          state = a === item.current_agent ? "running" : "done";
+        } else if (st === "FAILED" || st === "TIMED_OUT") {
+          const isFailedNode = item.current_agent ? a === item.current_agent : idx === invoked.length - 1;
+          state = isFailedNode ? "failed" : "done";
+        }
+        return { agent: a, state };
+      });
+
+      const isCodeMender = (item.id || "").includes("__codemender") || invoked.includes("codemender_agent");
+      const isNonEgm = invoked.includes("brd_intake_agent") || invoked.includes("quick_planner") || invoked.includes("factory_status_agent");
+      if (st === "IN_PROGRESS" && !isCodeMender && !isNonEgm) {
+        const hasTester = invoked.includes("helium_tester") || invoked.includes("hydrogen_tester");
+        for (const planned of EGM_PIPELINE_ORDER) {
+          if (planned === "hydrogen_tester" && hasTester) continue;
+          if (!invoked.includes(planned)) {
+            stages.push({ agent: planned, state: "pending" });
+          }
+        }
+      }
+      return stages;
+    }
+
+    function getStageLogs(item, agentName) {
+      const logs = item.live_logs || [];
+      const tag = "[" + agentName + "]";
+      const includeDispatcher = agentName === "agent_factory_orchestrator" || agentName === "codemender_agent";
+      return logs.filter((line) => line.includes(tag) || (includeDispatcher && line.includes("[dispatcher]")));
+    }
+
+    function getActiveToolName(item, agentName) {
+      if (item.status !== "IN_PROGRESS" || item.current_agent !== agentName) return "";
+      const act = item.current_action || "";
+      return act.startsWith("calling ") ? act.slice(8).trim() : "";
+    }
+
+    function renderStageInspector(container, item, leaseId, stages, toolsByAgent, flowEl) {
+      container.replaceChildren();
+      const selectedAgent = selectedStageByLease.get(leaseId);
+      if (!selectedAgent) {
+        container.hidden = true;
+        return;
+      }
+      const stage = stages.find((s) => s.agent === selectedAgent);
+      if (!stage) {
+        selectedStageByLease.delete(leaseId);
+        container.hidden = true;
+        return;
+      }
+
+      container.hidden = false;
+      const meta = AGENT_META[selectedAgent] || { label: selectedAgent, cls: "a-router", desc: "" };
+      const stageLogs = getStageLogs(item, selectedAgent);
+      const stageTools = toolsByAgent[selectedAgent] || [];
+      const activeTool = getActiveToolName(item, selectedAgent);
+
+      const head = document.createElement("div");
+      head.className = "stage-inspector-head";
+
+      const titleGroup = document.createElement("div");
+      titleGroup.className = "stage-inspector-title";
+
+      const chip = document.createElement("span");
+      chip.className = "agent-step " + meta.cls;
+      const dot = document.createElement("span");
+      dot.className = "step-dot";
+      chip.append(dot, document.createTextNode(meta.label));
+
+      const statePill = document.createElement("span");
+      statePill.className = "stage-state-pill st-" + stage.state;
+      statePill.textContent = stage.state === "running" ? "Running now" : stage.state === "done" ? "Completed" : stage.state === "failed" ? "Failed" : "Pending";
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "stage-inspector-meta";
+      metaSpan.textContent = stageLogs.length + " log event(s)" + (stageTools.length ? " · " + stageTools.length + " tool(s)" : "");
+
+      titleGroup.append(chip, statePill, metaSpan);
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "stage-close-btn";
+      closeBtn.textContent = "Close ×";
+      closeBtn.addEventListener("click", () => {
+        selectedStageByLease.delete(leaseId);
+        flowEl.querySelectorAll(".agent-node.node-selected").forEach((n) => n.classList.remove("node-selected"));
+        container.replaceChildren();
+        container.hidden = true;
+      });
+
+      head.append(titleGroup, closeBtn);
+      container.appendChild(head);
+
+      if (meta.desc) {
+        const desc = document.createElement("div");
+        desc.className = "stage-inspector-desc";
+        desc.textContent = meta.desc;
+        container.appendChild(desc);
+      }
+
+      if (stage.state === "running") {
+        const liveBar = document.createElement("div");
+        liveBar.className = "live-activity";
+        liveBar.style.marginTop = "2px";
+        liveBar.style.marginBottom = "6px";
+        const pulse = document.createElement("span");
+        pulse.className = "pulse-dot";
+        liveBar.append(pulse, document.createTextNode("Live: " + (item.current_action || "thinking...")));
+        container.appendChild(liveBar);
+      }
+
+      if (stageTools.length) {
+        const toolsRow = document.createElement("div");
+        toolsRow.className = "stage-inspector-tools";
+        for (const t of stageTools) {
+          const pill = document.createElement("span");
+          let cls = "tool-chip";
+          if (t === activeTool) cls += " tool-running";
+          else if (WRITE_TOOLS.has(t)) cls += " tool-write";
+          else if (GATE_TOOLS.has(t)) cls += " tool-gate";
+          pill.className = cls;
+          pill.textContent = t === activeTool ? "● " + t : t;
+          toolsRow.appendChild(pill);
+        }
+        container.appendChild(toolsRow);
+      }
+
+      if (stageLogs.length) {
+        const pre = document.createElement("pre");
+        pre.className = "live-log-box";
+        pre.dataset.scrollKey = "stage:" + leaseId + ":" + selectedAgent;
+        pre.textContent = stageLogs.join("\\n");
+        container.appendChild(pre);
+      } else {
+        const empty = document.createElement("div");
+        empty.className = "stage-empty-log";
+        if (stage.state === "pending") {
+          empty.textContent = "Waiting for earlier pipeline stages to complete before " + meta.label + " runs.";
+        } else if ((item.live_logs || []).length > 0) {
+          empty.textContent = "No stage-tagged log lines recorded for " + selectedAgent + " (see full Verbose Logs below).";
+        } else {
+          empty.textContent = "No verbose logs were recorded for this historical run. Tools invoked: " + (stageTools.length ? stageTools.join(", ") : "none") + ".";
+        }
+        container.appendChild(empty);
+      }
+    }
 
     function fmtTimestamp(iso) {
       if (!iso) return "-";
@@ -1383,48 +1702,121 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         // Col 4: Agents, Tools & Live Verbose Logs
         const tdFlow = document.createElement("td");
-        const agents = item.agents_invoked || [];
-        if (agents.length) {
+        const stages = buildWorkflowStages(item);
+        if (stages.length) {
           const toolsByAgent = resolveToolsByAgent(item);
           const flow = document.createElement("div");
           flow.className = "agent-flow";
-          agents.forEach((a, idx) => {
+          const inspector = document.createElement("div");
+          inspector.className = "stage-inspector";
+          inspector.hidden = true;
+
+          stages.forEach((stage, idx) => {
+            const a = stage.agent;
             if (idx > 0) {
               const arrow = document.createElement("span");
-              arrow.className = "flow-arrow";
+              let arrowCls = "flow-arrow";
+              if (stage.state === "running") arrowCls += " arrow-active";
+              else if (stage.state === "pending") arrowCls += " arrow-pending";
+              arrow.className = arrowCls;
               arrow.textContent = "→";
               flow.appendChild(arrow);
             }
-            const node = document.createElement("div");
-            node.className = "agent-node";
+
+            const node = document.createElement("button");
+            node.type = "button";
+            let nodeCls = "agent-node node-" + stage.state;
+            if (selectedStageByLease.get(leaseId) === a) nodeCls += " node-selected";
+            node.className = nodeCls;
+            node.dataset.stageAgent = a;
+            node.title = "Click to inspect " + (AGENT_META[a]?.label || a) + " logs & activity";
+
+            const headRow = document.createElement("div");
+            headRow.className = "node-head-row";
 
             const meta = AGENT_META[a] || { label: a, cls: "a-router" };
             const chip = document.createElement("span");
             chip.className = "agent-step " + meta.cls;
-            chip.title = a;
             const dot = document.createElement("span");
             dot.className = "step-dot";
             chip.append(dot, document.createTextNode(meta.label));
-            node.appendChild(chip);
+            headRow.appendChild(chip);
+
+            if (stage.state === "running") {
+              const liveBadge = document.createElement("span");
+              liveBadge.className = "node-live-badge";
+              liveBadge.textContent = "LIVE";
+              headRow.appendChild(liveBadge);
+            } else if (stage.state === "done") {
+              const icon = document.createElement("span");
+              icon.className = "node-state-icon state-done";
+              icon.textContent = "✓";
+              headRow.appendChild(icon);
+            } else if (stage.state === "failed") {
+              const icon = document.createElement("span");
+              icon.className = "node-state-icon state-failed";
+              icon.textContent = "!";
+              headRow.appendChild(icon);
+            } else if (stage.state === "pending") {
+              const icon = document.createElement("span");
+              icon.className = "node-state-icon state-pending";
+              icon.textContent = "○";
+              headRow.appendChild(icon);
+            }
+            node.appendChild(headRow);
+
+            if (stage.state === "running" && item.current_action) {
+              const actLine = document.createElement("div");
+              actLine.className = "node-live-action";
+              actLine.textContent = item.current_action;
+              actLine.title = item.current_action;
+              node.appendChild(actLine);
+            }
 
             const agentTools = toolsByAgent[a] || [];
+            const activeTool = getActiveToolName(item, a);
             if (agentTools.length) {
               const toolList = document.createElement("div");
               toolList.className = "node-tools";
               for (const t of agentTools) {
                 const pill = document.createElement("span");
                 let cls = "tool-chip";
-                if (WRITE_TOOLS.has(t)) cls += " tool-write";
+                if (t === activeTool) cls += " tool-running";
+                else if (WRITE_TOOLS.has(t)) cls += " tool-write";
                 else if (GATE_TOOLS.has(t)) cls += " tool-gate";
                 pill.className = cls;
-                pill.textContent = t;
+                pill.textContent = t === activeTool ? "● " + t : t;
                 toolList.appendChild(pill);
               }
               node.appendChild(toolList);
             }
+
+            node.addEventListener("click", () => {
+              const cur = selectedStageByLease.get(leaseId);
+              if (cur === a) {
+                selectedStageByLease.delete(leaseId);
+              } else {
+                selectedStageByLease.set(leaseId, a);
+              }
+              flow.querySelectorAll(".agent-node").forEach((n) => {
+                n.classList.toggle("node-selected", n.dataset.stageAgent === selectedStageByLease.get(leaseId));
+              });
+              renderStageInspector(inspector, item, leaseId, stages, toolsByAgent, flow);
+            });
+
             flow.appendChild(node);
           });
+
           tdFlow.appendChild(flow);
+          const hint = document.createElement("div");
+          hint.className = "flow-hint";
+          hint.textContent = "Click any stage above to inspect its logs & activity";
+          tdFlow.appendChild(hint);
+
+          if (selectedStageByLease.has(leaseId)) {
+            renderStageInspector(inspector, item, leaseId, stages, toolsByAgent, flow);
+          }
+          tdFlow.appendChild(inspector);
         } else if (st !== "IN_PROGRESS") {
           const empty = document.createElement("span");
           empty.style.color = "var(--subtle)";
@@ -1496,7 +1888,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         const key = el.dataset.scrollKey;
         const saved = savedScrolls.get(key);
         if (!saved) return;
-        if (key.startsWith("log:") && saved.atBottom && hasLive) {
+        if ((key.startsWith("log:") || key.startsWith("stage:")) && saved.atBottom && hasLive) {
           el.scrollTop = el.scrollHeight;
         } else {
           el.scrollTop = saved.top;
@@ -1511,8 +1903,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       pollTimerId = setTimeout(() => loadDashboard(true), hasLive ? 3000 : 30000);
     }
 
+    const TARGET_REPO = "app";
+
     async function loadDashboard(isBackgroundPoll) {
-      const repo = document.getElementById("repo-select").value;
+      const repo = TARGET_REPO;
       if (!isBackgroundPoll) setBanner("", "");
       try {
         const [metricsRes, leasesRes] = await Promise.all([
@@ -1548,31 +1942,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
     }
 
-    async function runCodeMenderDryRun() {
-      const repo = document.getElementById("repo-select").value;
-      const box = document.getElementById("codemender-output");
-      box.hidden = false;
-      box.textContent = "Running CodeMender Artifact Analysis pre-check for " + repo + "...";
-      try {
-        const res = await fetch("/codemender", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ repository: repo, trigger: "manual", min_severity: "HIGH", dry_run: true }),
-        });
-        const data = await res.json();
-        box.textContent = JSON.stringify(data, null, 2);
-        setBanner("CodeMender dry-run status: " + (data.status || res.status), "ok");
-      } catch (err) {
-        box.textContent = "Error: " + err.message;
-        setBanner("CodeMender dry-run failed: " + err.message, "error");
-      }
-    }
-
     let sampleOffset = 0;
 
     async function loadNextDynamicBrd() {
       const btn = document.getElementById("load-sample-btn");
-      const repo = document.getElementById("repo-select").value || "app";
+      const repo = TARGET_REPO;
       btn.disabled = true;
       const origLabel = btn.textContent;
       btn.textContent = "Generating...";
@@ -1616,6 +1990,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       btnEl.disabled = true;
       btnEl.textContent = "Running EGM Pipeline...";
       setBanner("Dispatched Issue #" + issueNumber + " to Agent Factory (Carbon → Goldfish → Neon → Helium). Refreshing leases...", "ok");
+      setTimeout(() => loadDashboard(true), 1200);
       try {
         const res = await fetch("/webhook", {
           method: "POST",
@@ -1739,9 +2114,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     document.getElementById("brd-dryrun-btn").addEventListener("click", () => submitBrd(true));
     document.getElementById("brd-submit-btn").addEventListener("click", () => submitBrd(false));
-    document.getElementById("refresh-btn").addEventListener("click", loadDashboard);
-    document.getElementById("repo-select").addEventListener("change", loadDashboard);
-    document.getElementById("codemender-btn").addEventListener("click", runCodeMenderDryRun);
     loadDashboard();
   </script>
 </body>
