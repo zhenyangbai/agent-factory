@@ -1,0 +1,27 @@
+# Builds and pushes the custom CI runner image with Python 3.12, google-adk, gcloud, jq, and agy CLI.
+options:
+  logging: CLOUD_LOGGING_ONLY
+  pool:
+    name: projects/zy-af-source-ci/locations/us-central1/workerPools/agent-factory-pool
+
+substitutions:
+  _AR_REPO: us-central1-docker.pkg.dev/zy-af-source-ci/factory-images
+  _IMAGE_NAME: ci-runner
+
+steps:
+  - id: build-ci-runner
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_AR_REPO}/${_IMAGE_NAME}:latest
+      - services/ci-runner
+
+  - id: push-ci-runner
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_AR_REPO}/${_IMAGE_NAME}:latest
+
+images:
+  - ${_AR_REPO}/${_IMAGE_NAME}:latest

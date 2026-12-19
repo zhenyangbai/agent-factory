@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException
 from google.cloud import firestore
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Agent Factory Dispatcher", version="0.4.0")
+app = FastAPI(title="Agent Factory Dispatcher", version="0.5.0")
 
 SEVERITY_RANK = {"MINIMAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
 
@@ -26,7 +26,11 @@ AGENT_ENGINE_LOCATION = os.getenv("AGENT_ENGINE_LOCATION", "us-central1").strip(
 SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
-ALLOWED_REPOS = {"app", "agent-factory", "sandbox"}
+ALLOWED_REPOS = {
+    r.strip()
+    for r in os.getenv("ALLOWED_REPOS", "app,agent-factory,sandbox").split(",")
+    if r.strip()
+}
 ALLOWED_MAINTAINERS = {
     e.strip().lower()
     for e in os.getenv("ALLOWED_MAINTAINERS", "admin@zhenyangbai.altostrat.com").split(",")
@@ -497,4 +501,91 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
         "fixable_count": len(fixable_cves),
         "lease_expires_at": expires_at.isoformat(),
         "agent_engine": engine_result,
+    }
+
+
+def compute_sdlc_metrics(
+    leases: list[dict[str, Any]],
+    pull_requests: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute AI-native SDLC outcome KPIs from Firestore leases and SSM PRs."""
+    total_runs = len(leases)
+    completed = sum(1 for item in leases if item.get("status") == "COMPLETED")
+    failed = sum(1 for item in leases if item.get("status") == "FAILED")
+    in_progress = sum(1 for item in leases if item.get("status") == "IN_PROGRESS")
+
+    durations: list[float] = []
+    runs_by_trigger: dict[str, int] = {}
+    for item in leases:
+        trig = str(item.get("trigger") or "unknown")
+        runs_by_trigger[trig] = runs_by_trigger.get(trig, 0) + 1
+        start = item.get("acquired_at")
+        end = item.get("completed_at")
+        if isinstance(start, dt.datetime) and isinstance(end, dt.datetime) and end >= start:
+            durations.append((end - start).total_seconds())
+
+    total_prs = len(pull_requests)
+    merged_prs = sum(1 for pr in pull_requests if pr.get("state") == "MERGED")
+    open_prs = sum(1 for pr in pull_requests if pr.get("state") == "OPEN")
+    agent_prs = sum(
+        1
+        for pr in pull_requests
+        if (((pr.get("head") or {}).get("ref") or "").startswith("agent/"))
+    )
+    codemender_prs = sum(
+        1
+        for pr in pull_requests
+        if (((pr.get("head") or {}).get("ref") or "").startswith("agent/sec-"))
+    )
+
+    finished = completed + failed
+    return {
+        "runs": {
+            "total": total_runs,
+            "completed": completed,
+            "failed": failed,
+            "in_progress": in_progress,
+            "completion_rate": round(completed / finished, 4) if finished else None,
+            "avg_duration_seconds": round(sum(durations) / len(durations), 2) if durations else None,
+            "by_trigger": runs_by_trigger,
+        },
+        "pull_requests": {
+            "total": total_prs,
+            "merged": merged_prs,
+            "open": open_prs,
+            "merge_rate": round(merged_prs / total_prs, 4) if total_prs else None,
+            "agent_authored": agent_prs,
+            "codemender_security": codemender_prs,
+        },
+    }
+
+
+@app.get("/metrics")
+def get_sdlc_metrics(repository: str = "app") -> dict[str, Any]:
+    """Return live AI-native SDLC outcome KPIs (completion rate, cycle time, PR merge rate)."""
+    if repository not in ALLOWED_REPOS:
+        raise HTTPException(status_code=400, detail=f"Repository '{repository}' is not allowed")
+
+    leases: list[dict[str, Any]] = []
+    prefix = f"{repository}__"
+    for doc in get_db().collection("agent_leases").limit(200).stream():
+        if doc.id.startswith(prefix):
+            leases.append(doc.to_dict() or {})
+
+    prs: list[dict[str, Any]] = []
+    url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/pullRequests"
+    )
+    try:
+        resp = requests.get(url, headers=_adc_headers(), timeout=15)
+        if resp.status_code < 300:
+            prs = resp.json().get("pullRequests", [])
+    except Exception:
+        prs = []
+
+    return {
+        "repository": repository,
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        **compute_sdlc_metrics(leases, prs),
     }

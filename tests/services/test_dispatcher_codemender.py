@@ -87,3 +87,57 @@ def test_codemender_rejects_disallowed_repository():
     with pytest.raises(dispatcher.HTTPException) as exc:
         dispatcher.trigger_codemender(req)
     assert exc.value.status_code == 400
+
+
+def test_compute_sdlc_metrics_aggregates_runs_and_prs():
+    import datetime as dt
+
+    dispatcher = _load_dispatcher_module()
+    t0 = dt.datetime(2026, 12, 19, 1, 0, 0, tzinfo=dt.timezone.utc)
+    leases = [
+        {"status": "COMPLETED", "trigger": "webhook", "acquired_at": t0, "completed_at": t0 + dt.timedelta(seconds=120)},
+        {"status": "COMPLETED", "trigger": "cloudbuild", "acquired_at": t0, "completed_at": t0 + dt.timedelta(seconds=180)},
+        {"status": "FAILED", "trigger": "webhook"},
+    ]
+    prs = [
+        {"state": "MERGED", "head": {"ref": "agent/6-shell"}},
+        {"state": "MERGED", "head": {"ref": "agent/sec-openssl"}},
+        {"state": "OPEN", "head": {"ref": "feat/docs"}},
+    ]
+    m = dispatcher.compute_sdlc_metrics(leases, prs)
+    assert m["runs"]["total"] == 3
+    assert m["runs"]["completed"] == 2
+    assert m["runs"]["failed"] == 1
+    assert m["runs"]["completion_rate"] == round(2 / 3, 4)
+    assert m["runs"]["avg_duration_seconds"] == 150.0
+    assert m["pull_requests"]["merged"] == 2
+    assert m["pull_requests"]["agent_authored"] == 2
+    assert m["pull_requests"]["codemender_security"] == 1
+
+
+def test_eval_flywheel_sanitizes_secrets_and_is_idempotent(tmp_path: Path):
+    from scripts.export_eval_regression import append_regression_case, sanitize_text
+
+    assert "[REDACTED]" in sanitize_text("token github_pat_1234567890abcdef leaked")
+    assert "[REDACTED]" in sanitize_text("Authorization: Bearer ya29.secret-token")
+
+    evalset = tmp_path / "regressions.evalset.json"
+    r1 = append_regression_case(
+        evalset,
+        eval_id="reg_001_static_disconnect",
+        user_prompt="Run with Bearer ya29.abc123",
+        expected_response="Return 200 with non-empty CSS.",
+        rubric_text="Must wait for more_body=False before disconnect.",
+    )
+    assert r1["status"] == "added"
+    assert "[REDACTED]" in evalset.read_text(encoding="utf-8")
+    assert "ya29.abc123" not in evalset.read_text(encoding="utf-8")
+
+    r2 = append_regression_case(
+        evalset,
+        eval_id="reg_001_static_disconnect",
+        user_prompt="dup",
+        expected_response="dup",
+        rubric_text="dup",
+    )
+    assert r2["status"] == "skipped_existing"

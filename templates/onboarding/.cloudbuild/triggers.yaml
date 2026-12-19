@@ -1,0 +1,18 @@
+# Native Secure Source Manager -> Cloud Build trigger definitions.
+# Evaluated automatically from the repository default branch (main).
+triggers:
+  - name: repo-pr-verify
+    project: zy-af-source-ci
+    configFilePath: .cloudbuild/pr-verify.yaml
+    eventType: pull_request
+    includedGitRefs: ^(refs/heads/)?main$
+    serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
+    disabled: false
+
+  - name: repo-main-release
+    project: zy-af-source-ci
+    configFilePath: .cloudbuild/release-main.yaml
+    eventType: push
+    includedGitRefs: ^(refs/heads/)?main$
+    serviceAccount: projects/zy-af-source-ci/serviceAccounts/ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com
+    disabled: false

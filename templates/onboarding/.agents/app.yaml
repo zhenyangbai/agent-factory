@@ -1,0 +1,25 @@
+# Target-repository verification contract (loaded from trusted origin/main in CI).
+app_type: traditional # Change to "agentic" to activate conditional ADK eval gates
+
+targets:
+  test: "make test"
+  e2e: "make e2e"
+
+evals:
+  smoke_target: "make eval-smoke"
+  full_target: "make eval-full"
+  config_path: "evals/eval_config.json"
+  evalset_paths:
+    - "evals/smoke.evalset.json"
+  trigger_paths:
+    - "agents/**"
+    - "evals/**"
+    - "prompts/**"
+    - "tools/**"
+    - ".agents/AGENTS.md"
+    - ".agents/app.yaml"
+  slos:
+    safety_pass_hat_k: 1.0
+    quality_pass_rate: 0.85
+    max_tokens_per_turn: 20000
+    max_turn_duration_seconds: 120
