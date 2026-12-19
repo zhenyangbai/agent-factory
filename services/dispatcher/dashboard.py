@@ -631,6 +631,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .agent-name { font-weight: 700; font-size: 0.94rem; color: var(--text); }
     .agent-role { font-size: 0.82rem; color: var(--muted); margin: 0 0 8px; }
     .agent-guard { font-size: 0.75rem; color: var(--subtle); background: var(--pill-bg); padding: 4px 8px; border-radius: 6px; display: inline-block; }
+    .agent-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 0.76rem; font-weight: 600; }
+    .agent-links a { color: var(--blue); text-decoration: none; }
+    .agent-links a:hover { text-decoration: underline; }
 
     /* Interactive BRD Upload & Demo Panel */
     .demo-card {
@@ -739,15 +742,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <button id="codemender-btn" class="sec" type="button">Dry-Run CodeMender</button>
       </div>
     </header>
-
-    <div class="quick-bar">
-      <a class="nav-pill" href="https://zy-af-app-staging.cloud.run/" target="_blank" rel="noopener"><span class="dot dot-teal"></span>Staging App</a>
-      <a class="nav-pill" href="https://zy-af-app-prod.cloud.run/" target="_blank" rel="noopener"><span class="dot dot-green"></span>Prod App</a>
-      <a class="nav-pill" href="https://agent-factory-ssm-318718856826.us-central1.sourcemanager.dev" target="_blank" rel="noopener"><span class="dot dot-sky"></span>Secure Source Manager</a>
-      <a class="nav-pill" href="https://console.cloud.google.com/vertex-ai/agents/agent-engines/locations/us-central1/agent-engines/3185180457184526336?project=zy-af-factory-prod" target="_blank" rel="noopener"><span class="dot dot-purple"></span>Agent Engine Traces</a>
-      <a class="nav-pill" href="https://console.cloud.google.com/cloud-build/builds;region=us-central1?project=zy-af-source-ci" target="_blank" rel="noopener"><span class="dot dot-sky"></span>Cloud Build CI</a>
-      <a class="nav-pill" href="/docs" target="_blank" rel="noopener">Dispatcher API Docs</a>
-    </div>
 
     <div id="status-banner" class="banner" hidden></div>
 
@@ -948,6 +942,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">BRD Intake Agent</span><span class="mono-pill">gemini-4-neon</span></div>
           <p class="agent-role">Validates approved Google Doc or Markdown BRDs, parses <code>REQ-NNN</code> blocks, and upserts tracked SSM issues via <code>brd-converter</code>.</p>
           <span class="agent-guard">Gate 1: Fails closed unless approval == APPROVED</span>
+          <div class="agent-links">
+            <a href="https://zy-af-brd-converter.cloud.run/docs" target="_blank" rel="noopener">BRD Converter Docs ↗</a>
+            <a href="/docs" target="_blank" rel="noopener">Dispatcher API Docs ↗</a>
+          </div>
         </div>
       </div>
 
@@ -959,6 +957,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">Carbon — Architecture Planner</span><span class="mono-pill">gemini-4-carbon</span></div>
           <p class="agent-role">Reads the SSM issue and repository code to produce a crisp, verifiable implementation spec and acceptance checklist.</p>
           <span class="agent-guard">Read-only · Cannot push branches or open PRs</span>
+          <div class="agent-links">
+            <a href="https://console.cloud.google.com/vertex-ai/agents/agent-engines/locations/us-central1/agent-engines/3185180457184526336?project=zy-af-factory-prod" target="_blank" rel="noopener">Agent Engine Traces ↗</a>
+            <a href="https://agent-factory-ssm-318718856826.us-central1.sourcemanager.dev" target="_blank" rel="noopener">Secure Source Manager ↗</a>
+          </div>
         </div>
       </div>
 
@@ -970,6 +972,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">Goldfish — Fresh-Context Critics</span><span class="mono-pill">carbon + helium</span></div>
           <p class="agent-role">Two parallel reviewers (Design Critic &amp; Readiness Auditor) inspect the spec with zero prior chat bias before any code is written.</p>
           <span class="agent-guard">include_contents=&quot;none&quot; · Fresh context</span>
+          <div class="agent-links">
+            <a href="https://console.cloud.google.com/vertex-ai/agents/agent-engines/locations/us-central1/agent-engines/3185180457184526336?project=zy-af-factory-prod" target="_blank" rel="noopener">Agent Engine Traces ↗</a>
+          </div>
         </div>
       </div>
 
@@ -981,6 +986,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">Neon — Autonomous Coder</span><span class="mono-pill">gemini-4-neon</span></div>
           <p class="agent-role">Implements production code on a scoped <code>agent/&lt;issue&gt;-&lt;slug&gt;</code> branch and opens a PR with <code>Fixes: #N</code>.</p>
           <span class="agent-guard">src/** only · Blocked from tests/** &amp; main</span>
+          <div class="agent-links">
+            <a href="https://agent-factory-ssm-318718856826.us-central1.sourcemanager.dev" target="_blank" rel="noopener">Secure Source Manager ↗</a>
+          </div>
         </div>
       </div>
 
@@ -992,6 +1000,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">Helium — Independent Tester</span><span class="mono-pill">gemini-helium</span></div>
           <p class="agent-role">Fresh-eyes Goldfish tester that authors independent black-box tests and verifies CI &amp; preview E2E in a bounded loop (≤3 retries).</p>
           <span class="agent-guard">tests/** only · Prevents assertion softening</span>
+          <div class="agent-links">
+            <a href="https://console.cloud.google.com/cloud-build/builds;region=us-central1?project=zy-af-source-ci" target="_blank" rel="noopener">Cloud Build CI ↗</a>
+          </div>
         </div>
       </div>
 
@@ -1003,6 +1014,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">CodeMender — Security Agent</span><span class="mono-pill">gemini-4-neon</span></div>
           <p class="agent-role">Triggered after every release &amp; nightly at 02:00 UTC. Audits Artifact Analysis for fixable HIGH/CRITICAL CVEs and opens <code>agent/sec-*</code> fix PRs.</p>
           <span class="agent-guard">Loop-safe · Deduplicated · Gate 3 required</span>
+          <div class="agent-links">
+            <a href="https://agent-factory-ssm-318718856826.us-central1.sourcemanager.dev" target="_blank" rel="noopener">Secure Source Manager ↗</a>
+            <a href="https://console.cloud.google.com/cloud-build/builds;region=us-central1?project=zy-af-source-ci" target="_blank" rel="noopener">Cloud Build CI ↗</a>
+          </div>
         </div>
       </div>
 
@@ -1014,6 +1029,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">Verification Agent — SLO Gate</span><span class="mono-pill">gemini-4-carbon</span></div>
           <p class="agent-role">Runs during Cloud Deploy staging canary to inspect HTTP probes, error logs, and latency metrics before recommending Promote or Rollback.</p>
           <span class="agent-guard">Read-only · Zero prod roles · Fails closed</span>
+          <div class="agent-links">
+            <a href="https://zy-af-app-staging.cloud.run/" target="_blank" rel="noopener">Staging App ↗</a>
+            <a href="https://zy-af-app-prod.cloud.run/" target="_blank" rel="noopener">Prod App ↗</a>
+          </div>
         </div>
       </div>
 
@@ -1025,6 +1044,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="agent-head"><span class="agent-name">SSM MCP Server &amp; Status Agent</span><span class="mono-pill">Streamable MCP</span></div>
           <p class="agent-role">Scoped MCP gateway exposing read-only SSM issues, pull requests, and branch guardrail validation to status agents and Gemini Enterprise.</p>
           <span class="agent-guard">Read-only MCP · zy-af-ssm-mcp.cloud.run/mcp</span>
+          <div class="agent-links">
+            <a href="https://zy-af-ssm-mcp.cloud.run/mcp" target="_blank" rel="noopener">SSM MCP Endpoint ↗</a>
+            <a href="/docs" target="_blank" rel="noopener">Dispatcher API Docs ↗</a>
+          </div>
         </div>
       </div>
     </section>
