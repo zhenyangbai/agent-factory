@@ -214,14 +214,19 @@ def test_build_next_brd_sample_increments_req_and_skips_built_features():
 def test_parse_agent_engine_events_records_per_agent_tools():
     dispatcher = _load_dispatcher_module()
     raw = [
-        'data: {"author":"carbon_planner","content":{"parts":[{"function_call":{"name":"get_ssm_issue"}}]}}',
-        'data: {"author":"neon_coder","content":{"parts":[{"function_call":{"name":"push_agent_branch_commit"}}]}}',
+        'data: {"author":"carbon_planner","content":{"parts":[{"function_call":{"name":"get_ssm_issue","args":{"repository":"app","issue_number":24}}}]}}',
+        'data: {"author":"carbon_planner","content":{"parts":[{"function_response":{"name":"get_ssm_issue","response":{"status":"ok"}}}]}}',
+        'data: {"author":"neon_coder","content":{"parts":[{"function_call":{"name":"push_agent_branch_commit","args":{"branch":"agent/24-priority","file_contents":{"a.py":"x"}}}}]}}',
         'data: {"author":"helium_tester","content":{"parts":[{"function_call":{"name":"trigger_pr_verification"}}]}}',
     ]
-    parsed = dispatcher._parse_agent_engine_events(raw)
+    progress_updates = []
+    parsed = dispatcher._stream_agent_engine_events(raw, on_progress=progress_updates.append)
     assert parsed["agents_invoked"] == ["carbon_planner", "neon_coder", "helium_tester"]
     assert parsed["agent_tools"] == {
         "carbon_planner": ["get_ssm_issue"],
         "neon_coder": ["push_agent_branch_commit"],
         "helium_tester": ["trigger_pr_verification"],
     }
+    assert len(progress_updates) >= 4
+    assert any("get_ssm_issue(repository='app', issue_number='24')" in line for line in parsed["live_logs"])
+    assert any("file_contents=<1 file(s)>" in line for line in parsed["live_logs"])

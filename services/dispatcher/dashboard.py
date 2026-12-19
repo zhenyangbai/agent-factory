@@ -508,6 +508,78 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
     .tool-chip.tool-write { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }
     .tool-chip.tool-gate { background: #ecfdf5; border-color: #a7f3d0; color: #047857; font-weight: 600; }
+    .run-title { font-weight: 700; color: var(--text); font-size: 0.84rem; margin-bottom: 2px; line-height: 1.3; }
+    .run-title a { color: var(--blue); text-decoration: none; }
+    .run-title a:hover { text-decoration: underline; }
+    .run-sub { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.72rem; color: var(--subtle); }
+    .time-main { font-size: 0.8rem; font-weight: 600; color: var(--text); white-space: nowrap; }
+    .time-sub { font-size: 0.72rem; color: var(--subtle); white-space: nowrap; margin-top: 2px; }
+    .live-activity {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      font-size: 0.75rem;
+      font-weight: 600;
+      max-width: 100%;
+    }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #d97706;
+      flex: 0 0 7px;
+      animation: pulse-live 1.4s ease-in-out infinite;
+    }
+    @keyframes pulse-live {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
+    details.log-drawer {
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #f8fafc;
+      padding: 4px 8px;
+    }
+    details.log-drawer summary {
+      cursor: pointer;
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--muted);
+      user-select: none;
+    }
+    pre.live-log-box {
+      margin: 6px 0 4px;
+      padding: 8px 10px;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 7px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.7rem;
+      line-height: 1.45;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .run-summary-box {
+      margin: 6px 0 4px;
+      padding: 8px 10px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 0.76rem;
+      color: var(--muted);
+      max-height: 160px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
 
     .banner {
       padding: 10px 14px;
@@ -799,15 +871,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <table>
           <thead>
             <tr>
-              <th>Lease ID</th>
-              <th>Run ID</th>
-              <th>Status</th>
-              <th>Trigger</th>
-              <th>Agents &amp; Tools Invoked (Pipeline Flow)</th>
+              <th>Run &amp; Purpose</th>
+              <th>Started / Duration</th>
+              <th>Status &amp; Trigger</th>
+              <th>Agents, Tools &amp; Live Verbose Logs</th>
             </tr>
           </thead>
           <tbody id="leases-tbody">
-            <tr><td colspan="5" style="color:var(--subtle);">Loading leases...</td></tr>
+            <tr><td colspan="4" style="color:var(--subtle);">Loading leases...</td></tr>
           </tbody>
         </table>
       </div>
@@ -1235,46 +1306,105 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       return map;
     }
 
+    const expandedLogIds = new Set();
+    let pollTimerId = null;
+
+    function fmtTimestamp(iso) {
+      if (!iso) return "-";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    }
+
+    function fmtElapsed(startIso, endIso, status) {
+      if (!startIso) return "";
+      const start = new Date(startIso).getTime();
+      if (Number.isNaN(start)) return "";
+      const end = endIso ? new Date(endIso).getTime() : Date.now();
+      const sec = Math.max(0, Math.round((end - start) / 1000));
+      return status === "IN_PROGRESS" ? "elapsed " + fmtDuration(sec) : "took " + fmtDuration(sec);
+    }
+
     function renderLeases(leases, repo) {
       const tbody = document.getElementById("leases-tbody");
       tbody.replaceChildren();
       const filtered = (leases || []).filter((l) => !repo || (l.id || "").startsWith(repo + "__"));
-      document.getElementById("lease-count").textContent = filtered.length + " lease(s)";
+      const hasLive = filtered.some((l) => l.status === "IN_PROGRESS");
+      document.getElementById("lease-count").textContent =
+        filtered.length + " lease(s)" + (hasLive ? " · ● Live polling every 3s" : "");
+
       if (!filtered.length) {
         const tr = document.createElement("tr");
         const td = document.createElement("td");
-        td.colSpan = 5;
+        td.colSpan = 4;
         td.textContent = "No leases found for repository " + repo + ".";
         tr.appendChild(td);
         tbody.appendChild(tr);
-        return;
+        return false;
       }
+
       for (const item of filtered) {
         const tr = document.createElement("tr");
-        const tdId = document.createElement("td");
-        tdId.className = "nowrap";
-        tdId.textContent = item.id || "-";
-        const tdRun = document.createElement("td");
-        tdRun.className = "nowrap";
-        tdRun.textContent = item.run_id || "-";
+        const st = item.status || "UNKNOWN";
+        const leaseId = item.id || "-";
 
+        // Col 1: Run & Purpose
+        const tdPurpose = document.createElement("td");
+        tdPurpose.style.minWidth = "210px";
+        tdPurpose.style.maxWidth = "280px";
+        const titleDiv = document.createElement("div");
+        titleDiv.className = "run-title";
+        const parts = leaseId.split("__");
+        const repoPart = parts[0] || repo || "app";
+        const targetPart = parts[1] || "";
+        const titleText = item.issue_title || (targetPart === "codemender" ? "CodeMender Security Sweep" : "Issue #" + targetPart);
+        if (/^\\d+$/.test(targetPart)) {
+          const link = document.createElement("a");
+          link.href = "https://agent-factory-ssm-318718856826.us-central1.sourcemanager.dev/zy-af-source-ci/" + encodeURIComponent(repoPart) + "/issues/" + encodeURIComponent(targetPart);
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = "#" + targetPart + " · " + titleText;
+          titleDiv.appendChild(link);
+        } else {
+          titleDiv.textContent = titleText;
+        }
+        const subDiv = document.createElement("div");
+        subDiv.className = "run-sub";
+        subDiv.textContent = leaseId + " · " + (item.run_id || "-");
+        tdPurpose.append(titleDiv, subDiv);
+
+        // Col 2: Timestamp & Duration
+        const tdTime = document.createElement("td");
+        tdTime.className = "nowrap";
+        const tMain = document.createElement("div");
+        tMain.className = "time-main";
+        tMain.textContent = fmtTimestamp(item.acquired_at);
+        const tSub = document.createElement("div");
+        tSub.className = "time-sub";
+        tSub.textContent = fmtElapsed(item.acquired_at, item.completed_at, st) || (item.actor ? item.actor.split("@")[0] : "");
+        tdTime.append(tMain, tSub);
+
+        // Col 3: Status & Trigger
         const tdStatus = document.createElement("td");
         tdStatus.className = "nowrap";
         const stBadge = document.createElement("span");
-        const st = item.status || "UNKNOWN";
         stBadge.className = "badge status-" + st;
         stBadge.textContent = st;
-        tdStatus.appendChild(stBadge);
+        const trigDiv = document.createElement("div");
+        trigDiv.className = "time-sub";
+        trigDiv.textContent = "via " + (item.trigger || "unknown");
+        tdStatus.append(stBadge, trigDiv);
 
-        const tdTrig = document.createElement("td");
-        tdTrig.className = "nowrap";
-        tdTrig.textContent = item.trigger || "-";
-
+        // Col 4: Agents, Tools & Live Verbose Logs
         const tdFlow = document.createElement("td");
         const agents = item.agents_invoked || [];
-        if (!agents.length) {
-          tdFlow.textContent = st === "IN_PROGRESS" ? "Running..." : "-";
-        } else {
+        if (agents.length) {
           const toolsByAgent = resolveToolsByAgent(item);
           const flow = document.createElement("div");
           flow.className = "agent-flow";
@@ -1312,15 +1442,78 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               }
               node.appendChild(toolList);
             }
-
             flow.appendChild(node);
           });
           tdFlow.appendChild(flow);
+        } else if (st !== "IN_PROGRESS") {
+          const empty = document.createElement("span");
+          empty.style.color = "var(--subtle)";
+          empty.textContent = "-";
+          tdFlow.appendChild(empty);
         }
 
-        tr.append(tdId, tdRun, tdStatus, tdTrig, tdFlow);
+        if (st === "IN_PROGRESS") {
+          const live = document.createElement("div");
+          live.className = "live-activity";
+          const pulse = document.createElement("span");
+          pulse.className = "pulse-dot";
+          const curAgentMeta = item.current_agent ? (AGENT_META[item.current_agent]?.label || item.current_agent) : "Agent Factory";
+          const curAction = item.current_action || "Executing EGM pipeline...";
+          live.append(pulse, document.createTextNode(curAgentMeta + " · " + curAction));
+          tdFlow.appendChild(live);
+        }
+
+        const logs = item.live_logs || [];
+        const hasDetails = logs.length > 0 || Boolean(item.summary) || Boolean(item.error);
+        if (hasDetails) {
+          const drawer = document.createElement("details");
+          drawer.className = "log-drawer";
+          if (st === "IN_PROGRESS" || expandedLogIds.has(leaseId)) {
+            drawer.open = true;
+          }
+          drawer.addEventListener("toggle", () => {
+            if (drawer.open) expandedLogIds.add(leaseId);
+            else expandedLogIds.delete(leaseId);
+          });
+          const sum = document.createElement("summary");
+          const partsLabel = [];
+          if (logs.length) partsLabel.push(logs.length + " log event(s)");
+          if (item.summary) partsLabel.push("run summary");
+          if (item.error) partsLabel.push("error details");
+          sum.textContent = (st === "IN_PROGRESS" ? "Live Verbose Logs" : "Verbose Logs & Summary") + " (" + partsLabel.join(" · ") + ")";
+          drawer.appendChild(sum);
+
+          if (logs.length) {
+            const pre = document.createElement("pre");
+            pre.className = "live-log-box";
+            pre.textContent = logs.join("\\n");
+            drawer.appendChild(pre);
+          }
+          if (item.error) {
+            const errPre = document.createElement("pre");
+            errPre.className = "live-log-box";
+            errPre.style.color = "#fca5a5";
+            errPre.textContent = "ERROR: " + item.error;
+            drawer.appendChild(errPre);
+          }
+          if (item.summary) {
+            const sumBox = document.createElement("div");
+            sumBox.className = "run-summary-box";
+            sumBox.textContent = item.summary;
+            drawer.appendChild(sumBox);
+          }
+          tdFlow.appendChild(drawer);
+        }
+
+        tr.append(tdPurpose, tdTime, tdStatus, tdFlow);
         tbody.appendChild(tr);
       }
+      return hasLive;
+    }
+
+    function scheduleNextPoll(hasLive) {
+      if (pollTimerId) clearTimeout(pollTimerId);
+      pollTimerId = setTimeout(loadDashboard, hasLive ? 3000 : 30000);
     }
 
     async function loadDashboard() {
@@ -1352,9 +1545,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById("last-updated").textContent = "Updated " + new Date().toLocaleTimeString();
 
         renderTriggerBars(runs.by_trigger);
-        renderLeases(leasesData.leases, repo);
+        const hasLive = renderLeases(leasesData.leases, repo);
+        scheduleNextPoll(hasLive);
       } catch (err) {
         setBanner("Failed to load dashboard data: " + err.message, "error");
+        scheduleNextPoll(false);
       }
     }
 
@@ -1553,7 +1748,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     document.getElementById("repo-select").addEventListener("change", loadDashboard);
     document.getElementById("codemender-btn").addEventListener("click", runCodeMenderDryRun);
     loadDashboard();
-    setInterval(loadDashboard, 30000);
   </script>
 </body>
 </html>

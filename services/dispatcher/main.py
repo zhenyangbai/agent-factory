@@ -113,13 +113,78 @@ def _acquire_lease_tx(
     return True, run_id
 
 
-def _parse_agent_engine_events(raw_lines: list[str]) -> dict[str, Any]:
+def _iso(val: Any) -> str | None:
+    if val is None:
+        return None
+    if isinstance(val, dt.datetime):
+        if val.tzinfo is None:
+            val = val.replace(tzinfo=dt.timezone.utc)
+        return val.astimezone(dt.timezone.utc).isoformat()
+    return str(val)
+
+
+def _fetch_ssm_issue_titles(repository: str) -> dict[int, str]:
+    """Return {issue_number: title} for a repository to enrich lease display."""
+    if repository not in ALLOWED_REPOS:
+        return {}
+    url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/issues"
+    )
+    titles: dict[int, str] = {}
+    try:
+        resp = requests.get(url, headers=_adc_headers(), timeout=10)
+        if resp.status_code < 300:
+            for item in resp.json().get("issues", []):
+                name = str(item.get("name") or "")
+                tail = name.rsplit("/", 1)[-1]
+                if tail.isdigit():
+                    titles[int(tail)] = str(item.get("title") or "")
+    except Exception:
+        pass
+    return titles
+
+
+def _format_tool_args(args: Any) -> str:
+    if not isinstance(args, dict) or not args:
+        return ""
+    skip_keys = {"file_contents", "files", "content", "body", "markdown_body", "patch"}
+    parts: list[str] = []
+    for k, v in list(args.items())[:5]:
+        if k in skip_keys:
+            if isinstance(v, dict):
+                parts.append(f"{k}=<{len(v)} file(s)>")
+            else:
+                parts.append(f"{k}=<{len(str(v))} chars>")
+            continue
+        s = str(v).replace("\n", " ").strip()
+        if len(s) > 48:
+            s = s[:45] + "..."
+        parts.append(f"{k}={s!r}")
+    return ", ".join(parts)
+
+
+def _stream_agent_engine_events(
+    raw_lines: Any,
+    on_progress: Any = None,
+) -> dict[str, Any]:
     agents_invoked: list[str] = []
     tools_invoked: list[str] = []
     agent_tools: dict[str, list[str]] = {}
+    live_logs: list[str] = []
     text_chunks: list[str] = []
+    current_agent: str | None = None
+    current_action: str | None = None
+
+    def _append_log(msg: str) -> None:
+        ts = dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S")
+        live_logs.append(f"{ts} {msg}")
+        if len(live_logs) > 60:
+            del live_logs[:-60]
 
     for line in raw_lines:
+        if isinstance(line, bytes):
+            line = line.decode("utf-8", errors="replace")
         stripped = line.strip()
         if not stripped:
             continue
@@ -131,31 +196,86 @@ def _parse_agent_engine_events(raw_lines: list[str]) -> dict[str, Any]:
             event = json.loads(stripped)
         except json.JSONDecodeError:
             continue
+
+        changed = False
         author = event.get("author")
-        if author and author not in agents_invoked:
-            agents_invoked.append(author)
+        if author:
+            if author != current_agent:
+                current_agent = author
+                current_action = "thinking..."
+                _append_log(f"[{author}] active")
+                changed = True
+            if author not in agents_invoked:
+                agents_invoked.append(author)
+
         content = event.get("content") or {}
         for part in content.get("parts") or []:
-            if isinstance(part, dict):
-                if part.get("text"):
-                    text_chunks.append(part["text"])
-                fc = part.get("function_call") or part.get("functionCall")
-                if isinstance(fc, dict) and fc.get("name"):
-                    name = fc["name"]
-                    if name not in tools_invoked:
-                        tools_invoked.append(name)
-                    if author:
-                        bucket = agent_tools.setdefault(author, [])
-                        if name not in bucket:
-                            bucket.append(name)
+            if not isinstance(part, dict):
+                continue
+            fc = part.get("function_call") or part.get("functionCall")
+            if isinstance(fc, dict) and fc.get("name"):
+                name = str(fc["name"])
+                if name not in tools_invoked:
+                    tools_invoked.append(name)
+                if author:
+                    bucket = agent_tools.setdefault(author, [])
+                    if name not in bucket:
+                        bucket.append(name)
+                arg_str = _format_tool_args(fc.get("args"))
+                current_action = f"calling {name}"
+                _append_log(f"[{author or 'agent'}] → {name}({arg_str})")
+                changed = True
+
+            fr = part.get("function_response") or part.get("functionResponse")
+            if isinstance(fr, dict) and fr.get("name"):
+                rname = str(fr["name"])
+                resp_obj = fr.get("response")
+                status_hint = ""
+                if isinstance(resp_obj, dict):
+                    if resp_obj.get("error"):
+                        status_hint = f" ERROR: {str(resp_obj['error'])[:80]}"
+                    elif resp_obj.get("status"):
+                        status_hint = f" ({resp_obj['status']})"
+                    elif resp_obj.get("pr_number"):
+                        status_hint = f" (PR #{resp_obj['pr_number']})"
+                current_action = f"completed {rname}"
+                _append_log(f"[{author or 'agent'}] ✓ {rname}{status_hint}")
+                changed = True
+
+            if part.get("text"):
+                txt = str(part["text"]).strip()
+                if txt:
+                    text_chunks.append(txt)
+                    snippet = txt.splitlines()[0].strip()[:140]
+                    if snippet:
+                        current_action = snippet[:80]
+                        _append_log(f"[{author or 'agent'}] {snippet}")
+                        changed = True
+
+        if changed and callable(on_progress):
+            on_progress(
+                {
+                    "current_agent": current_agent,
+                    "current_action": current_action,
+                    "agents_invoked": list(agents_invoked),
+                    "tools_invoked": list(tools_invoked),
+                    "agent_tools": {k: list(v) for k, v in agent_tools.items()},
+                    "live_logs": list(live_logs),
+                }
+            )
 
     final_text = "\n\n".join(text_chunks[-3:]) if text_chunks else ""
     return {
         "agents_invoked": agents_invoked,
         "tools_invoked": tools_invoked,
         "agent_tools": agent_tools,
+        "live_logs": live_logs,
         "summary": final_text[:3000],
     }
+
+
+def _parse_agent_engine_events(raw_lines: list[str]) -> dict[str, Any]:
+    return _stream_agent_engine_events(raw_lines)
 
 
 def _invoke_agent_engine(
@@ -164,6 +284,7 @@ def _invoke_agent_engine(
     issue_number: int,
     actor: str,
     prompt_override: str | None = None,
+    doc_ref: Any = None,
 ) -> dict[str, Any]:
     if not AGENT_ENGINE_RESOURCE:
         return {"status": "SKIPPED", "reason": "AGENT_ENGINE_RESOURCE not configured"}
@@ -192,12 +313,42 @@ def _invoke_agent_engine(
         url,
         headers={**_adc_headers(), "Content-Type": "application/json"},
         json=payload,
-        timeout=240,
+        timeout=300,
+        stream=True,
     )
     if resp.status_code >= 300:
         raise RuntimeError(f"Agent Engine HTTP {resp.status_code}: {resp.text[:500]}")
 
-    parsed = _parse_agent_engine_events(resp.text.splitlines())
+    last_flush = [0.0]
+    last_sig = [""]
+
+    def _flush_progress(state: dict[str, Any]) -> None:
+        if doc_ref is None:
+            return
+        import time
+
+        now_mono = time.monotonic()
+        sig = f"{state.get('current_agent')}|{state.get('current_action')}"
+        if sig == last_sig[0] and (now_mono - last_flush[0]) < 1.5:
+            return
+        last_flush[0] = now_mono
+        last_sig[0] = sig
+        try:
+            doc_ref.update(
+                {
+                    "current_agent": state.get("current_agent"),
+                    "current_action": state.get("current_action"),
+                    "agents_invoked": state.get("agents_invoked", []),
+                    "tools_invoked": state.get("tools_invoked", []),
+                    "agent_tools": state.get("agent_tools", {}),
+                    "live_logs": state.get("live_logs", []),
+                    "updated_at": dt.datetime.now(dt.timezone.utc),
+                }
+            )
+        except Exception:
+            pass
+
+    parsed = _stream_agent_engine_events(resp.iter_lines(decode_unicode=True), on_progress=_flush_progress)
     return {
         "status": "COMPLETED",
         "agent_engine_resource": AGENT_ENGINE_RESOURCE,
@@ -328,6 +479,19 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
     if not acquired:
         raise HTTPException(status_code=409, detail=info)
 
+    issue_titles = _fetch_ssm_issue_titles(req.repository)
+    issue_title = issue_titles.get(req.issue_number) or f"SSM Issue #{req.issue_number}"
+    start_ts = now.strftime("%H:%M:%S")
+    doc_ref.update(
+        {
+            "issue_title": issue_title,
+            "current_agent": "agent_factory_orchestrator",
+            "current_action": f"Dispatching {req.repository}#{req.issue_number} to Agent Engine...",
+            "live_logs": [f"{start_ts} [dispatcher] Lease acquired for {req.repository}#{req.issue_number} — {issue_title}"],
+            "updated_at": now,
+        }
+    )
+
     try:
         engine_result = _invoke_agent_engine(
             run_id=run_id,
@@ -335,15 +499,20 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
             issue_number=req.issue_number,
             actor=actor,
             prompt_override=req.prompt,
+            doc_ref=doc_ref,
         )
         final_status = engine_result.get("status", "COMPLETED")
         doc_ref.update(
             {
                 "status": final_status,
                 "completed_at": dt.datetime.now(dt.timezone.utc),
+                "updated_at": dt.datetime.now(dt.timezone.utc),
+                "current_agent": None,
+                "current_action": "Completed",
                 "agents_invoked": engine_result.get("agents_invoked", []),
                 "tools_invoked": engine_result.get("tools_invoked", []),
                 "agent_tools": engine_result.get("agent_tools", {}),
+                "live_logs": engine_result.get("live_logs", []),
                 "summary": engine_result.get("summary", ""),
             }
         )
@@ -352,6 +521,9 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
             {
                 "status": "FAILED",
                 "completed_at": dt.datetime.now(dt.timezone.utc),
+                "updated_at": dt.datetime.now(dt.timezone.utc),
+                "current_agent": None,
+                "current_action": f"Failed: {str(exc)[:120]}",
                 "error": str(exc)[:500],
             }
         )
@@ -369,10 +541,26 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
 
 @app.get("/leases")
 def list_leases() -> dict[str, Any]:
-    docs = get_db().collection("agent_leases").limit(50).stream()
+    docs = list(get_db().collection("agent_leases").limit(50).stream())
+    repos_seen = {d.id.split("__", 1)[0] for d in docs if "__" in d.id}
+    issue_titles_by_repo = {r: _fetch_ssm_issue_titles(r) for r in repos_seen if r in ALLOWED_REPOS}
+
     items = []
     for d in docs:
         data = d.to_dict() or {}
+        repo_part, _, target_part = d.id.partition("__")
+        inferred_title = data.get("issue_title")
+        if not inferred_title:
+            if target_part == "codemender":
+                cve_n = data.get("fixable_cve_count")
+                inferred_title = (
+                    f"CodeMender Security Sweep ({cve_n} fixable CVEs)"
+                    if cve_n is not None
+                    else "CodeMender Security Remediation Sweep"
+                )
+            elif target_part.isdigit():
+                inferred_title = (issue_titles_by_repo.get(repo_part) or {}).get(int(target_part))
+
         items.append(
             {
                 "id": d.id,
@@ -380,11 +568,21 @@ def list_leases() -> dict[str, Any]:
                 "status": data.get("status"),
                 "actor": data.get("actor"),
                 "trigger": data.get("trigger"),
+                "issue_title": inferred_title,
+                "acquired_at": _iso(data.get("acquired_at")),
+                "completed_at": _iso(data.get("completed_at")),
+                "updated_at": _iso(data.get("updated_at")),
+                "current_agent": data.get("current_agent"),
+                "current_action": data.get("current_action"),
                 "agents_invoked": data.get("agents_invoked", []),
                 "tools_invoked": data.get("tools_invoked", []),
                 "agent_tools": data.get("agent_tools", {}),
+                "live_logs": data.get("live_logs", []),
+                "summary": data.get("summary", ""),
+                "error": data.get("error"),
             }
         )
+    items.sort(key=lambda x: x.get("acquired_at") or "", reverse=True)
     return {"leases": items}
 
 
@@ -515,6 +713,17 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
         "and open a PR for Human Gate 3 review. Never push to `main` or merge."
     )
 
+    start_ts = now.strftime("%H:%M:%S")
+    doc_ref.update(
+        {
+            "issue_title": f"CodeMender Security Sweep ({len(fixable_cves)} fixable {req.min_severity}+ CVEs)",
+            "current_agent": "codemender_agent",
+            "current_action": f"Auditing {len(fixable_cves)} fixable {req.min_severity}+ CVEs...",
+            "live_logs": [f"{start_ts} [dispatcher] CodeMender triggered ({req.trigger}) — {len(fixable_cves)} fixable CVEs"],
+            "updated_at": now,
+        }
+    )
+
     try:
         engine_result = _invoke_agent_engine(
             run_id=run_id,
@@ -522,15 +731,20 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
             issue_number=0,
             actor=actor,
             prompt_override=prompt,
+            doc_ref=doc_ref,
         )
         final_status = engine_result.get("status", "COMPLETED")
         doc_ref.update(
             {
                 "status": final_status,
                 "completed_at": dt.datetime.now(dt.timezone.utc),
+                "updated_at": dt.datetime.now(dt.timezone.utc),
+                "current_agent": None,
+                "current_action": "Completed",
                 "agents_invoked": engine_result.get("agents_invoked", []),
                 "tools_invoked": engine_result.get("tools_invoked", []),
                 "agent_tools": engine_result.get("agent_tools", {}),
+                "live_logs": engine_result.get("live_logs", []),
                 "summary": engine_result.get("summary", ""),
                 "fixable_cve_count": len(fixable_cves),
             }
@@ -540,6 +754,9 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
             {
                 "status": "FAILED",
                 "completed_at": dt.datetime.now(dt.timezone.utc),
+                "updated_at": dt.datetime.now(dt.timezone.utc),
+                "current_agent": None,
+                "current_action": f"Failed: {str(exc)[:120]}",
                 "error": str(exc)[:500],
             }
         )
