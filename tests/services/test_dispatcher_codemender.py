@@ -141,3 +141,15 @@ def test_eval_flywheel_sanitizes_secrets_and_is_idempotent(tmp_path: Path):
         rubric_text="dup",
     )
     assert r2["status"] == "skipped_existing"
+
+
+def test_control_tower_dashboard_renders_safely_with_security_headers():
+    dispatcher = _load_dispatcher_module()
+    resp = dispatcher.control_tower_dashboard()
+    assert resp.status_code == 200
+    assert resp.headers.get("x-content-type-options") == "nosniff"
+    assert resp.headers.get("x-frame-options") == "DENY"
+    body = resp.body.decode("utf-8")
+    assert "Agent Factory Control Tower" in body
+    assert "/metrics?repository=" in body
+    assert "innerHTML" not in body

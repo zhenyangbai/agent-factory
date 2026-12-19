@@ -34,12 +34,13 @@ steps:
       - pipefail
       - -c
       - |
-        gcloud run deploy ${_SERVICE_NAME} \
+        gcloud beta run deploy ${_SERVICE_NAME} \
           --project=${_TARGET_PROJECT} \
           --region=${_REGION} \
           --image=${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA} \
           --service-account=${_RUNTIME_SA} \
           --no-allow-unauthenticated \
+          --iap \
           --update-env-vars="GCP_PROJECT=zy-af-factory-prod,SSM_PROJECT=zy-af-source-ci,SSM_REGION=us-central1,SSM_API_HOST=securesourcemanager.googleapis.com" \
           --quiet
 

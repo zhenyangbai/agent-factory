@@ -12,10 +12,11 @@ import google.auth
 import google.auth.transport.requests
 import requests
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from google.cloud import firestore
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Agent Factory Dispatcher", version="0.5.0")
+app = FastAPI(title="Agent Factory Dispatcher", version="0.6.0")
 
 SEVERITY_RANK = {"MINIMAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
 
@@ -197,6 +198,24 @@ def _status_payload() -> dict[str, Any]:
         "agent_engine_configured": bool(AGENT_ENGINE_RESOURCE),
         "agent_engine_resource": AGENT_ENGINE_RESOURCE or None,
     }
+
+
+@app.get("/", response_class=HTMLResponse)
+def control_tower_dashboard() -> HTMLResponse:
+    """Serve the IAP-protected Agent Factory Control Tower dashboard."""
+    try:
+        from dashboard import DASHBOARD_HTML
+    except ImportError:
+        from services.dispatcher.dashboard import DASHBOARD_HTML
+
+    return HTMLResponse(
+        content=DASHBOARD_HTML,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+        },
+    )
 
 
 @app.get("/healthz")
