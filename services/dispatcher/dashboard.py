@@ -572,10 +572,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <span class="svc-name">Vertex AI Agent Engine (3185180457184526336)</span>
               <span class="iam-pill">OTel → Cloud Trace</span>
             </div>
-            <div class="svc-desc">Runs Carbon planner, Goldfish fresh-context critics, Neon coder (<code>src/**</code>), Hydrogen tester (<code>tests/**</code>), BRD intake, Status, and CodeMender.</div>
+            <div class="svc-desc">Runs Carbon planner, Goldfish fresh-context critics, Neon coder (<code>src/**</code>), Helium tester (<code>tests/**</code>), BRD intake, Status, and CodeMender.</div>
             <div class="svc-meta">
               <span class="mono-pill">SA: agent-coder@</span>
-              <span class="mono-pill">gemini-4-carbon / neon / hydrogen</span>
+              <span class="mono-pill">gemini-4-carbon / neon / gemini-helium</span>
             </div>
           </div>
         </div>
@@ -677,7 +677,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <section class="guardrails-card">
         <h3>Key Security &amp; Reliability Guardrails</h3>
         <ol>
-          <li><strong>Trusted-base CI &amp; EGM Goldfish:</strong> Fresh-context reviewers (<code>include_contents=none</code>), role separation (<code>Neon</code> <code>src/**</code> vs <code>Hydrogen</code> <code>tests/**</code>), and trusted <code>origin/main</code> eval configs.</li>
+          <li><strong>Trusted-base CI &amp; EGM Goldfish:</strong> Fresh-context reviewers (<code>include_contents=none</code>), role separation (<code>Neon</code> <code>src/**</code> vs <code>Helium</code> <code>tests/**</code>), and trusted <code>origin/main</code> eval configs.</li>
           <li><strong>Dispatcher AuthZ &amp; Leases:</strong> Maintainer allowlist + Firestore atomic lease + runtime <code>LoopAgent(max_iterations=3)</code> retry cap.</li>
           <li><strong>Least-Privilege IAM:</strong> Scoped SAs across 6 GCP projects; zero agent PR approve or prod deploy permissions.</li>
           <li><strong>Supply Chain &amp; Human Gates:</strong> KMS Binary Authorization + Artifact Analysis + CodeMender async/nightly CVE PRs + fail-closed Human Gates 1–4.</li>

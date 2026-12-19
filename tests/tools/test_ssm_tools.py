@@ -131,7 +131,7 @@ def test_role_separation_blocks_assertion_softening():
     neon_res = push_agent_branch_commit("app", "agent/9-fix", {"tests/test_smoke.py": "pass"}, "try soften")
     assert "Assertion-softening guardrail" in neon_res["error"]
 
-    # Goldfish Hydrogen MUST be blocked from editing production src/**
+    # Goldfish Helium MUST be blocked from editing production src/**
     hydro_res = push_goldfish_test_commit("app", "agent/9-fix", {"src/main.py": "pass"}, "bad edit")
     assert "Role-separation guardrail" in hydro_res["error"]
 

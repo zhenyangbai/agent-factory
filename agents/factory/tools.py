@@ -374,13 +374,13 @@ def _push_scoped_branch_commit(
                 return {
                     "error": (
                         f"Assertion-softening guardrail: Neon cannot edit test file '{rel_path}'. "
-                        "Independent tests under tests/** are owned by Goldfish hydrogen_tester."
+                        "Independent tests under tests/** are owned by Goldfish helium_tester."
                     )
                 }
             if scope == "tests":
                 return {
                     "error": (
-                        f"Role-separation guardrail: Goldfish hydrogen_tester may only edit test files "
+                        f"Role-separation guardrail: Goldfish helium_tester may only edit test files "
                         f"under tests/**, not '{rel_path}'."
                     )
                 }
@@ -474,7 +474,7 @@ def push_agent_branch_commit(
 ) -> dict[str, Any]:
     """Commit production/config file updates (never `tests/**`) to a scoped `agent/*` branch.
 
-    Enforces role separation: Neon implements production code while Goldfish Hydrogen authors
+    Enforces role separation: Neon implements production code while Goldfish Helium authors
     independent spec-driven tests so Neon can never soften assertions during self-heal retries.
 
     Args:
@@ -513,7 +513,7 @@ def push_goldfish_test_commit(
         files=files,
         commit_message=commit_message,
         scope="tests",
-        author=b"Hydrogen Goldfish Tester <agent-tester@zy-af-factory-prod.iam.gserviceaccount.com>",
+        author=b"Helium Goldfish Tester <agent-tester@zy-af-factory-prod.iam.gserviceaccount.com>",
     )
 
 

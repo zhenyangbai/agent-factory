@@ -30,7 +30,7 @@ flowchart LR
             Router["Neon Router (gemini-4-neon)"]
             Plan["1. Carbon (Elephant Planner)"]
             GF["2. Goldfish Swarm (Design || Readiness -> Refiner)"]
-            Loop["3. Self-Heal Loop <=3 (Neon Code/PR <-> Goldfish Hydrogen Test)"]
+            Loop["3. Self-Heal Loop <=3 (Neon Code/PR <-> Goldfish Helium Test)"]
             Status["Factory Status Agent (Read-Only)"]
             Router --> Plan --> GF --> Loop
         end
@@ -144,9 +144,9 @@ Every 5 minutes the dispatcher polls for issues labelled `agent-ready`, or runs 
 On **Vertex AI Agent Engine** (Agent Runtime), the factory uses a **Hybrid Neon Router + Deterministic Elephant-Goldfish Model (EGM) Pipeline** (`agents/factory/agent.py`):
 - **Hybrid Neon Router (`agent_factory_orchestrator`, `gemini-4-neon`)**: routes BRD intake (Google Doc URLs or uploaded `.md`/`.pdf`/`.docx` docs from `zysobi` Chat) to **`brd_intake_agent`** (which calls Cloud Run `brd-converter`), ad-hoc read-only questions to `quick_planner` / `quick_tester`, status/security checks to `factory_status_agent` / `codemender_agent`, and full issue runs straight into the deterministic `egm_sdlc_pipeline` (`SequentialAgent`).
 - **Stage 1 — Elephant Planner (`carbon_planner`, `gemini-4-carbon`)**: holds full issue + repo context (`get_ssm_issue`, `read_ssm_file`) and drafts `implementation_plan`.
-- **Stage 2 — Goldfish Spec Review (`ParallelAgent`, `include_contents="none"`)**: two fresh-context reviewers with **zero prior conversation history** audit `{implementation_plan}` in parallel to eliminate sunk-cost bias—`goldfish_design_critic` (`gemini-4-neon`, security & architecture) and `goldfish_readiness_auditor` (`gemini-4-hydrogen`, branch/file/test/issue-link ambiguity).
+- **Stage 2 — Goldfish Spec Review (`ParallelAgent`, `include_contents="none"`)**: two fresh-context reviewers with **zero prior conversation history** audit `{implementation_plan}` in parallel to eliminate sunk-cost bias—`goldfish_design_critic` (`gemini-4-neon`, security & architecture) and `goldfish_readiness_auditor` (`gemini-helium`, branch/file/test/issue-link ambiguity).
 - **Stage 3 — Elephant Plan Refiner (`plan_refiner`, `gemini-4-neon`)**: resolves all Goldfish findings into `approved_spec` before a single line of code is written.
-- **Stage 4 — Runtime-Bounded Self-Heal Loop (`LoopAgent`, `max_iterations=3`)**: strict role separation prevents assertion softening ("grading your own homework")—**Elephant Coder (`neon_coder`, `gemini-4-neon`)** may only commit `src/**` (never `tests/**`) to `agent/*` and open a `Fixes: #N` SSM PR, while **Goldfish Tester (`hydrogen_tester`, `gemini-4-hydrogen`, `include_contents="none"`)** authors independent spec-driven tests under `tests/**` (`push_goldfish_test_commit`), triggers real private-pool CI (`trigger_pr_verification`), and calls `approve_and_exit_loop` on pass—or returns exact failure tracebacks for Neon's next iteration (after 3 failed iterations, recommending `agent-blocked`).
+- **Stage 4 — Runtime-Bounded Self-Heal Loop (`LoopAgent`, `max_iterations=3`)**: strict role separation prevents assertion softening ("grading your own homework")—**Elephant Coder (`neon_coder`, `gemini-4-neon`)** may only commit `src/**` (never `tests/**`) to `agent/*` and open a `Fixes: #N` SSM PR, while **Goldfish Tester (`helium_tester`, `gemini-helium`, `include_contents="none"`)** authors independent spec-driven tests under `tests/**` (`push_goldfish_test_commit`), triggers real private-pool CI (`trigger_pr_verification`), and calls `approve_and_exit_loop` on pass—or returns exact failure tracebacks for Neon's next iteration (after 3 failed iterations, recommending `agent-blocked`).
 - **Governance & Security Specialists**: Hybrid Neon Router also dispatches read-only status queries to **`factory_status_agent`** (Firestore leases + SSM queue depth) and Artifact Analysis CVE audits / scoped `agent/sec-*` remediation PRs to **`codemender_agent`**.
 - **Interactive Spec-Driven Dev (Workstation / Antigravity)**: engineers can also run `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, and `/egm:egm-drift-report` locally before Human Gate 1/2 to keep checked-in design specs (`docs/designs/`) aligned with source code.
 - A separate read-only **Factory status agent** queries SSM through the MCP server to report queue depth, active leases, and blocked issues.
@@ -166,7 +166,7 @@ Merging to `main` builds and signs a container image in Cloud Build. **Binary Au
 ### Developer Loop
 Engineers run **Antigravity 2.0** on their laptops connected over SSH through an IAP tunnel to a **Cloud Workstation** where all source code, credentials, and agent executions remain inside the GCP perimeter. On the workstation, developers:
 - Run the exact same `make` targets as CI
-- Use Antigravity's built-in **Orchestrator** (`gemini-pro-orchestrator`, pairing Carbon High planning with Hydrogen High execution) to mirror the factory's multi-model split
+- Use Antigravity's built-in **Orchestrator** (`gemini-pro-orchestrator`, pairing Carbon High planning with Helium High execution) to mirror the factory's multi-model split
 - Test factory changes locally with `adk web` against the `sandbox` repo impersonating `factory-dev-coder@zy-af-factory-dev.iam.gserviceaccount.com` (strictly isolated in `zy-af-factory-dev` by project and VPC Service Controls, with Cloud Audit Logs preserving the engineer's identity in the delegation chain)
 - Push feature branches that go through the same PR checks as agent work
 
@@ -198,7 +198,7 @@ Changes to the agents themselves ship through their own `agent-factory` reposito
 | **Dispatcher** | `dispatcher@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `datastore.user`, `aiplatform.user`, `logging.logWriter` | Enforces maintainer allowlist on `/agent`; atomic lease prevents duplicate runs |
 | **Carbon (Planner)** | `agent-planner@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `aiplatform.user` (`gemini-4-carbon`), `logging.logWriter` | Read-only code access; cannot push branches or open PRs |
 | **Neon (Coder / Router)** | `agent-coder@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `aiplatform.user` (`gemini-4-neon`), `run.invoker` (`brd-converter`), `logging.logWriter` | Cannot push to `main`, approve PRs, or modify branch protection; Gate 1 fail-closed on BRD intake |
-| **Hydrogen (Tester)** | `agent-tester@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `aiplatform.user` (`gemini-4-hydrogen`); `run.invoker` (`zy-af-app-staging`) | Cannot push code; capped retries and runtime budget |
+| **Helium (Tester)** | `agent-tester@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `aiplatform.user` (`gemini-helium`); `run.invoker` (`zy-af-app-staging`) | Cannot push code; capped retries and runtime budget |
 | **Factory Status Agent** | `factory-status-agent@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoReader` | `datastore.viewer`, `monitoring.viewer`, `logging.viewer` | Strictly read-only MCP token |
 | **CodeMender** | `codemender@zy-af-factory-prod.iam.gserviceaccount.com` | `zy-af-factory-prod` | `app`: `repoWriter` | `containeranalysis.occurrences.viewer` (`zy-af-source-ci`), `aiplatform.user` | Subject to `CODEOWNERS` review and full CI suite |
 | **Cloud Build AI Reviewer** | `ci-ai-reviewer@zy-af-source-ci.iam.gserviceaccount.com` | `zy-af-source-ci` | `app`, `agent-factory`, `sandbox`: `repoReader` | `artifactregistry.writer`, `run.developer` & `aiplatform.user` (`zy-af-app-staging`) | Loads `AGENTS.md`, schema, hooks, and `Makefile` from `origin/main`; read-only git allowlist |
@@ -253,7 +253,7 @@ Slash commands work in both Antigravity 2.0 and `agy` CLI unless marked `(CLI)`.
 
 | Command | Surface | Purpose |
 | --- | --- | --- |
-| `!make e2e BASE_URL=$PREVIEW_URL` | `(CLI)` | Run the same E2E suite the Hydrogen tester agent runs |
+| `!make e2e BASE_URL=$PREVIEW_URL` | `(CLI)` | Run the same E2E suite the Helium tester agent runs |
 | `/browser` | App or CLI | Delegate UI checks and screenshots to the browser subagent (connects to Workstation Chrome over SSH) |
 | `/diff` | `(CLI)` | Inspect uncommitted changes, commits, and agent turns |
 | `make check` | Shell | Run the issue-link check and AI review locally, matching CI |

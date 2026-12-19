@@ -17,7 +17,7 @@ ssm:
 models:
   planner: gemini-4-carbon
   coder: gemini-4-neon
-  tester: gemini-4-hydrogen
+  tester: gemini-helium
 
 guardrails:
   allowed_branch_prefix: "agent/"

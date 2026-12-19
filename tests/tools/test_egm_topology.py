@@ -61,7 +61,7 @@ def test_goldfish_agents_enforce_fresh_context_isolation():
 def test_build_verify_loop_has_runtime_enforced_retry_cap_and_exit_tool():
     assert isinstance(build_verify_loop, LoopAgent)
     assert build_verify_loop.max_iterations == 3
-    assert [a.name for a in build_verify_loop.sub_agents] == ["neon_coder", "hydrogen_tester"]
+    assert [a.name for a in build_verify_loop.sub_agents] == ["neon_coder", "helium_tester"]
 
     fake_ctx = SimpleNamespace(actions=SimpleNamespace(escalate=False))
     res = approve_and_exit_loop("PR #5 verified", fake_ctx)

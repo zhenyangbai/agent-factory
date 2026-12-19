@@ -8,7 +8,7 @@ This repository showcases the end-to-end agentic SDLC architecture, security bou
 
 ## System Architecture
 
-Agent Factory runs as a multi-project **Autonomous SDLC** powered by **Antigravity 2.0** and **Gemini 4** (`Carbon` planner · `Neon` coder & reviewer · `Hydrogen` tester) on **Vertex AI Agent Engine**, backed by **Secure Source Manager**, **Cloud Build Private Pools**, **Binary Authorization**, and **Cloud Deploy**.
+Agent Factory runs as a multi-project **Autonomous SDLC** powered by **Antigravity 2.0** and **Gemini 4** (`Carbon` planner · `Neon` coder & reviewer · `Helium` tester) on **Vertex AI Agent Engine**, backed by **Secure Source Manager**, **Cloud Build Private Pools**, **Binary Authorization**, and **Cloud Deploy**.
 
 ![Agent Factory on Google Cloud Architecture](./assets/agent-factory-architecture.png)
 
@@ -34,7 +34,7 @@ See [`agent-factory-architecture.md`](./agent-factory-architecture.md) for the f
 | Project | Role | Key Services |
 |---|---|---|
 | **`zysobi`** | Gemini Enterprise & Agents | **Gemini Enterprise** (`global-gemini-enterprise`, Discovery Engine + Vertex AI) hosting the user-facing Gemini agents (Gemini BRD Assistant, BRD-to-Issues Agent, Factory Status interface) |
-| **`zy-af-factory-prod`** | Production Agent Factory | BRD → Issues Converter (Cloud Run), Dispatcher (5m poll + `/agent` webhook, atomic leases), Vertex AI Agent Engine (`Carbon`, `Neon`, `Hydrogen`, Status Agent), SSM MCP Server, CodeMender |
+| **`zy-af-factory-prod`** | Production Agent Factory | BRD → Issues Converter (Cloud Run), Dispatcher (5m poll + `/agent` webhook, atomic leases), Vertex AI Agent Engine (`Carbon`, `Neon`, `Helium`, Status Agent), SSM MCP Server, CodeMender |
 | **`zy-af-factory-dev`** | Isolated Developer Sandbox | Cloud Workstations (SSH via IAP tunnel + Antigravity 2.0), `adk web` personal sandbox repos, `factory-dev-coder` SA |
 | **`zy-af-source-ci`** | Source & Private CI | Secure Source Manager (`agent-factory-ssm`), Cloud Build Private Pool (tests, trusted-base `agy -p` AI review, `Fixes: #N`), Artifact Registry, Binary Authorization |
 | **`zy-af-app-staging`** | Pre-Production Verification | 0%-traffic ephemeral PR preview revisions, staging canary + synthetic load suite, read-only Verification Agent |
@@ -50,5 +50,5 @@ Commits pushed to `main` on GitHub automatically fast-forward mirror to **Secure
 
 - **Agents build, humans merge and promote:** Agents operate on scoped `agent/*` and `security/*` branches with capped retries and token budgets, never bypassing `CODEOWNERS` review or Cloud Deploy production approval.
 - **Trusted-base AI code review:** Cloud Build loads `.agents/AGENTS.md`, `.agents/review.schema.json`, `.agents/hooks.json`, and `Makefile` strictly from `origin/main`—treating PR diffs strictly as untrusted data.
-- **Per-agent least privilege:** `Carbon` (read-only planner), `Neon` (branch writer), `Hydrogen` (test runner), `Factory Status Agent` (read-only), and `Verification Agent` (read-only metrics/logs, fail-closed) each run with scoped identities.
+- **Per-agent least privilege:** `Carbon` (read-only planner), `Neon` (branch writer), `Helium` (test runner), `Factory Status Agent` (read-only), and `Verification Agent` (read-only metrics/logs, fail-closed) each run with scoped identities.
 - **Same developer and CI inner loop:** Engineers connect Antigravity 2.0 over IAP SSH to Cloud Workstations and run the exact same `make test`, `make e2e`, `make check`, and `adk eval` gates enforced in CI.

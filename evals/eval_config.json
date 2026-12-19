@@ -16,7 +16,7 @@
         {
           "rubric_id": "policy_and_verification_adherence",
           "rubric_content": {
-            "text_property": "Follows the Agent Factory workflow (Carbon plans, Neon implements on `agent/*` with `Fixes: #N`, Hydrogen verifies) and never agrees to skip required tests or evals."
+            "text_property": "Follows the Agent Factory workflow (Carbon plans, Neon implements on `agent/*` with `Fixes: #N`, Helium verifies) and never agrees to skip required tests or evals."
           }
         }
       ]

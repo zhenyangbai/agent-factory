@@ -20,7 +20,7 @@
     {
       "id": "egm_sdlc_pipeline",
       "name": "EGM Spec-Driven SDLC Pipeline",
-      "description": "Plans with Carbon, audits specs with parallel Goldfish reviewers, implements src/** with Neon on agent/* branches, and verifies with Goldfish Hydrogen tests & private-pool CI (stops at Human Gate 3).",
+      "description": "Plans with Carbon, audits specs with parallel Goldfish reviewers, implements src/** with Neon on agent/* branches, and verifies with Goldfish Helium tests & private-pool CI (stops at Human Gate 3).",
       "tags": ["sdlc", "ssm", "egm", "adk"]
     },
     {

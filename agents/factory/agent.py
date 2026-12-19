@@ -10,11 +10,11 @@ Architecture:
   1. `carbon_planner` (Elephant, `gemini-4-carbon`) -> `implementation_plan`
   2. `goldfish_spec_review` (`ParallelAgent`, `include_contents="none"`):
      - `goldfish_design_critic` (`gemini-4-neon`) -> `design_review`
-     - `goldfish_readiness_auditor` (`gemini-4-hydrogen`) -> `readiness_review`
+     - `goldfish_readiness_auditor` (`gemini-helium`) -> `readiness_review`
   3. `plan_refiner` (Elephant, `gemini-4-neon`) -> `approved_spec`
   4. `build_verify_loop` (`LoopAgent`, `max_iterations=3`, runtime-enforced self-heal cap):
      - `neon_coder` (Elephant Coder, `gemini-4-neon`): writes ONLY `src/**` (cannot soften `tests/**`), opens SSM PR -> `pr_submission`
-     - `hydrogen_tester` (Goldfish Tester, `gemini-4-hydrogen`, `include_contents="none"`): authors independent spec-driven tests
+     - `helium_tester` (Goldfish Tester, `gemini-helium`, `include_contents="none"`): authors independent spec-driven tests
        under `tests/**` (`push_goldfish_test_commit`), runs real private-pool CI (`trigger_pr_verification`) and/or staging probe
        (`check_staging_readiness`), calls `approve_and_exit_loop` on PASS, else feeds exact tracebacks back to Neon!
 """
@@ -94,7 +94,7 @@ if Agent is not None and Gemini is not None:
             "Output a crisp, self-contained specification with:\n"
             "1. Requirement summary & black-box acceptance criteria\n"
             "2. Exact target branch name matching `agent/<issue>-<slug>`\n"
-            "3. Exact production files (`src/...`) for `neon_coder` and independent test expectations (`tests/...`) for Goldfish `hydrogen_tester`\n"
+            "3. Exact production files (`src/...`) for `neon_coder` and independent test expectations (`tests/...`) for Goldfish `helium_tester`\n"
             "4. Explicit PR metadata requiring `Fixes: #<issue>` and stopping at Human Gate 3.\n"
             "Never push branches, open PRs, or merge to `main`."
         ),
@@ -128,12 +128,12 @@ if Agent is not None and Gemini is not None:
 
     goldfish_readiness_auditor = Agent(
         name="goldfish_readiness_auditor",
-        model=_vertex_model("gemini-4-hydrogen"),
+        model=_vertex_model("gemini-helium"),
         include_contents="none",
         description="Goldfish Implementation-Readiness Auditor: verifies plan ambiguity and guardrails.",
         instruction=(
             "You are a Goldfish Implementation-Readiness Auditor with NO prior conversation context.\n"
-            "Audit ONLY the specification below so `neon_coder` and `hydrogen_tester` have zero ambiguity:\n\n"
+            "Audit ONLY the specification below so `neon_coder` and `helium_tester` have zero ambiguity:\n\n"
             "=== IMPLEMENTATION PLAN ===\n"
             "{implementation_plan?}\n"
             "===========================\n\n"
@@ -169,14 +169,14 @@ if Agent is not None and Gemini is not None:
             "=== GOLDFISH READINESS AUDIT ===\n{readiness_review?}\n\n"
             "Resolve every valid Goldfish finding cleanly. Output exact repository, issue number, "
             "validated `agent/*` branch name, `src/**` edits for Neon, independent `tests/**` expectations "
-            "for Goldfish Hydrogen, and `Fixes: #<issue>` PR metadata."
+            "for Goldfish Helium, and `Fixes: #<issue>` PR metadata."
         ),
         output_key="approved_spec",
     )
 
     # ------------------------------------------------------------------
     # 4. Bounded Self-Heal Build/Verify Loop (`max_iterations=3`)
-    #    Strict role separation: Neon edits `src/**`, Goldfish Hydrogen owns `tests/**` + CI!
+    #    Strict role separation: Neon edits `src/**`, Goldfish Helium owns `tests/**` + CI!
     # ------------------------------------------------------------------
     coder_agent = Agent(
         name="neon_coder",
@@ -191,7 +191,7 @@ if Agent is not None and Gemini is not None:
             "Strict steps:\n"
             "1. Read target production files with `read_ssm_file` before editing.\n"
             "2. Validate the branch name with `validate_agent_branch` (`agent/<issue>-<slug>`, never `main`).\n"
-            "3. Push ONLY production/config files via `push_agent_branch_commit` (do NOT edit `tests/**`—Goldfish Hydrogen owns independent tests to prevent assertion softening).\n"
+            "3. Push ONLY production/config files via `push_agent_branch_commit` (do NOT edit `tests/**`—Goldfish Helium owns independent tests to prevent assertion softening).\n"
             "4. Check `list_ssm_pull_requests`; if no open PR exists for this branch yet, open one targeting `main` "
             "via `create_ssm_pull_request` whose body includes `Fixes: #<issue>` (verify with `extract_linked_issues`).\n"
             "5. If the request explicitly asks for read-only / dry-run mode, skip steps 3–4 and report the validated diff plan.\n"
@@ -212,12 +212,12 @@ if Agent is not None and Gemini is not None:
     )
 
     tester_agent = Agent(
-        name="hydrogen_tester",
-        model=_vertex_model("gemini-4-hydrogen"),
+        name="helium_tester",
+        model=_vertex_model("gemini-helium"),
         include_contents="none",
         description="Goldfish Tester: authors independent black-box tests (`tests/**`), triggers private-pool CI, and gates loop exit.",
         instruction=(
-            "You are Hydrogen, the fresh-eyes Goldfish Tester with NO prior coder conversation history.\n"
+            "You are Helium, the fresh-eyes Goldfish Tester with NO prior coder conversation history.\n"
             "Verify the PR objectively against ONLY the approved spec (never soften assertions to make failing code pass!):\n\n"
             "=== APPROVED SPEC ===\n{approved_spec?}\n\n"
             "=== NEON PR SUBMISSION ===\n{pr_submission?}\n\n"
@@ -246,7 +246,7 @@ if Agent is not None and Gemini is not None:
 
     build_verify_loop = LoopAgent(
         name="build_verify_loop",
-        description="Runtime-bounded self-heal loop between Elephant Neon (`src/**`) and Goldfish Hydrogen (`tests/**` + real CI).",
+        description="Runtime-bounded self-heal loop between Elephant Neon (`src/**`) and Goldfish Helium (`tests/**` + real CI).",
         sub_agents=[coder_agent, tester_agent],
         max_iterations=MAX_SELF_HEAL_RETRIES,
     )
@@ -258,7 +258,7 @@ if Agent is not None and Gemini is not None:
         name="egm_sdlc_pipeline",
         description=(
             "Deterministic Elephant-Goldfish SDLC pipeline: "
-            "Carbon Plan -> Parallel Goldfish Spec Review -> Plan Refiner -> Bounded Loop(Neon src/** <-> Goldfish Hydrogen tests/** + CI)."
+            "Carbon Plan -> Parallel Goldfish Spec Review -> Plan Refiner -> Bounded Loop(Neon src/** <-> Goldfish Helium tests/** + CI)."
         ),
         sub_agents=[
             planner_agent,
@@ -291,7 +291,7 @@ if Agent is not None and Gemini is not None:
 
     factory_status_agent = Agent(
         name="factory_status_agent",
-        model=_vertex_model("gemini-4-hydrogen"),
+        model=_vertex_model("gemini-helium"),
         description="Strictly read-only Factory Status Agent reporting SSM queue depth, Firestore leases, and blocked runs.",
         instruction=(
             "You are the read-only Factory Status Agent for Agent Factory on Google Cloud.\n"
@@ -338,10 +338,10 @@ if Agent is not None and Gemini is not None:
 
     quick_tester = Agent(
         name="quick_tester",
-        model=_vertex_model("gemini-4-hydrogen"),
+        model=_vertex_model("gemini-helium"),
         description="Read-only specialist for ad-hoc staging/preview readiness and PR status checks.",
         instruction=(
-            "You are Hydrogen in read-only verification mode. Use `check_staging_readiness` and "
+            "You are Helium in read-only verification mode. Use `check_staging_readiness` and "
             "`list_ssm_pull_requests` to report concise pass/fail evidence."
         ),
         tools=[check_staging_readiness, list_ssm_pull_requests],
