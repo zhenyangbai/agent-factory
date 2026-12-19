@@ -116,6 +116,7 @@ def _acquire_lease_tx(
 def _parse_agent_engine_events(raw_lines: list[str]) -> dict[str, Any]:
     agents_invoked: list[str] = []
     tools_invoked: list[str] = []
+    agent_tools: dict[str, list[str]] = {}
     text_chunks: list[str] = []
 
     for line in raw_lines:
@@ -143,11 +144,16 @@ def _parse_agent_engine_events(raw_lines: list[str]) -> dict[str, Any]:
                     name = fc["name"]
                     if name not in tools_invoked:
                         tools_invoked.append(name)
+                    if author:
+                        bucket = agent_tools.setdefault(author, [])
+                        if name not in bucket:
+                            bucket.append(name)
 
     final_text = "\n\n".join(text_chunks[-3:]) if text_chunks else ""
     return {
         "agents_invoked": agents_invoked,
         "tools_invoked": tools_invoked,
+        "agent_tools": agent_tools,
         "summary": final_text[:3000],
     }
 
@@ -337,6 +343,7 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
                 "completed_at": dt.datetime.now(dt.timezone.utc),
                 "agents_invoked": engine_result.get("agents_invoked", []),
                 "tools_invoked": engine_result.get("tools_invoked", []),
+                "agent_tools": engine_result.get("agent_tools", {}),
                 "summary": engine_result.get("summary", ""),
             }
         )
@@ -375,6 +382,7 @@ def list_leases() -> dict[str, Any]:
                 "trigger": data.get("trigger"),
                 "agents_invoked": data.get("agents_invoked", []),
                 "tools_invoked": data.get("tools_invoked", []),
+                "agent_tools": data.get("agent_tools", {}),
             }
         )
     return {"leases": items}
@@ -522,6 +530,7 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
                 "completed_at": dt.datetime.now(dt.timezone.utc),
                 "agents_invoked": engine_result.get("agents_invoked", []),
                 "tools_invoked": engine_result.get("tools_invoked", []),
+                "agent_tools": engine_result.get("agent_tools", {}),
                 "summary": engine_result.get("summary", ""),
                 "fixable_cve_count": len(fixable_cves),
             }

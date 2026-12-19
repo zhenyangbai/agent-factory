@@ -393,21 +393,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .agent-flow {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 4px;
+      align-items: flex-start;
+      gap: 6px;
     }
-    .flow-arrow { color: #94a3b8; font-size: 0.72rem; font-weight: 700; user-select: none; }
+    .flow-arrow { color: #94a3b8; font-size: 0.78rem; font-weight: 700; margin-top: 6px; user-select: none; }
+    .agent-node {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      max-width: 240px;
+    }
     .agent-step {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 3px 9px;
+      padding: 2px 8px;
       border-radius: 999px;
-      font-size: 0.74rem;
+      font-size: 0.73rem;
       font-weight: 600;
       border: 1px solid var(--border);
       background: var(--pill-bg);
       color: var(--text);
+      white-space: nowrap;
     }
     .step-dot { width: 6px; height: 6px; border-radius: 999px; display: inline-block; }
     .a-router { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
@@ -424,15 +436,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .a-tester .step-dot { background: #0d9488; }
     .a-sec { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
     .a-sec .step-dot { background: #dc2626; }
-    .tools-wrap { display: flex; flex-wrap: wrap; gap: 4px; max-width: 380px; }
+    .node-tools {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      padding-left: 2px;
+      width: 100%;
+    }
     .tool-chip {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.7rem;
-      padding: 2px 7px;
-      border-radius: 6px;
+      font-size: 0.67rem;
+      padding: 1px 6px;
+      border-radius: 5px;
       background: #f8fafc;
       border: 1px solid #e2e8f0;
       color: #334155;
+      word-break: break-all;
     }
     .tool-chip.tool-write { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }
     .tool-chip.tool-gate { background: #ecfdf5; border-color: #a7f3d0; color: #047857; font-weight: 600; }
@@ -995,12 +1015,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <th>Run ID</th>
               <th>Status</th>
               <th>Trigger</th>
-              <th>Agents Invoked (Pipeline Flow)</th>
-              <th>Tools Invoked</th>
+              <th>Agents &amp; Tools Invoked (Pipeline Flow)</th>
             </tr>
           </thead>
           <tbody id="leases-tbody">
-            <tr><td colspan="6" style="color:var(--subtle);">Loading leases...</td></tr>
+            <tr><td colspan="5" style="color:var(--subtle);">Loading leases...</td></tr>
           </tbody>
         </table>
       </div>
@@ -1081,8 +1100,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     const WRITE_TOOLS = new Set([
       "push_agent_branch_commit",
+      "push_goldfish_test_commit",
       "push_independent_test_commit",
       "create_ssm_pull_request",
+      "post_ssm_pr_comment",
       "convert_brd_to_ssm_issues",
       "convert_gdoc_brd_to_ssm_issues",
     ]);
@@ -1095,6 +1116,49 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       "list_container_vulnerabilities",
     ]);
 
+    // Fallback owner priority for historical leases recorded before per-agent `agent_tools` tracking.
+    const TOOL_OWNER_PRIORITY = {
+      transfer_to_agent: ["agent_factory_orchestrator"],
+      get_ssm_issue: ["carbon_planner", "neon_coder", "quick_planner"],
+      list_ssm_issues: ["carbon_planner", "brd_intake_agent", "factory_status_agent", "quick_planner"],
+      list_ssm_files: ["carbon_planner", "goldfish_design_critic", "neon_coder", "codemender_agent"],
+      read_ssm_file: ["carbon_planner", "goldfish_design_critic", "neon_coder", "codemender_agent", "helium_tester", "hydrogen_tester"],
+      list_ssm_pull_requests: ["carbon_planner", "neon_coder", "helium_tester", "hydrogen_tester", "codemender_agent", "factory_status_agent"],
+      validate_agent_branch: ["goldfish_readiness_auditor", "neon_coder", "codemender_agent"],
+      extract_linked_issues: ["neon_coder", "codemender_agent"],
+      push_agent_branch_commit: ["neon_coder", "codemender_agent"],
+      create_ssm_pull_request: ["neon_coder", "codemender_agent"],
+      push_goldfish_test_commit: ["helium_tester", "hydrogen_tester"],
+      push_independent_test_commit: ["helium_tester", "hydrogen_tester"],
+      trigger_pr_verification: ["helium_tester", "hydrogen_tester"],
+      check_staging_readiness: ["helium_tester", "hydrogen_tester", "quick_tester"],
+      post_ssm_pr_comment: ["helium_tester", "hydrogen_tester"],
+      approve_and_exit_loop: ["helium_tester", "hydrogen_tester"],
+      list_container_vulnerabilities: ["codemender_agent"],
+      convert_brd_to_ssm_issues: ["brd_intake_agent"],
+      convert_gdoc_brd_to_ssm_issues: ["brd_intake_agent"],
+      get_factory_status: ["factory_status_agent"],
+    };
+
+    function resolveToolsByAgent(item) {
+      const recorded = item.agent_tools;
+      if (recorded && typeof recorded === "object" && Object.keys(recorded).length > 0) {
+        return recorded;
+      }
+      const agents = item.agents_invoked || [];
+      const tools = item.tools_invoked || [];
+      const map = {};
+      for (const a of agents) map[a] = [];
+      for (const t of tools) {
+        const owners = TOOL_OWNER_PRIORITY[t] || [];
+        const matched = owners.find((o) => agents.includes(o)) || agents[agents.length - 1];
+        if (matched) {
+          map[matched].push(t);
+        }
+      }
+      return map;
+    }
+
     function renderLeases(leases, repo) {
       const tbody = document.getElementById("leases-tbody");
       tbody.replaceChildren();
@@ -1103,7 +1167,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       if (!filtered.length) {
         const tr = document.createElement("tr");
         const td = document.createElement("td");
-        td.colSpan = 6;
+        td.colSpan = 5;
         td.textContent = "No leases found for repository " + repo + ".";
         tr.appendChild(td);
         tbody.appendChild(tr);
@@ -1130,11 +1194,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         tdTrig.className = "nowrap";
         tdTrig.textContent = item.trigger || "-";
 
-        const tdAgents = document.createElement("td");
+        const tdFlow = document.createElement("td");
         const agents = item.agents_invoked || [];
         if (!agents.length) {
-          tdAgents.textContent = st === "IN_PROGRESS" ? "Running..." : "-";
+          tdFlow.textContent = st === "IN_PROGRESS" ? "Running..." : "-";
         } else {
+          const toolsByAgent = resolveToolsByAgent(item);
           const flow = document.createElement("div");
           flow.className = "agent-flow";
           agents.forEach((a, idx) => {
@@ -1144,6 +1209,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               arrow.textContent = "→";
               flow.appendChild(arrow);
             }
+            const node = document.createElement("div");
+            node.className = "agent-node";
+
             const meta = AGENT_META[a] || { label: a, cls: "a-router" };
             const chip = document.createElement("span");
             chip.className = "agent-step " + meta.cls;
@@ -1151,31 +1219,30 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const dot = document.createElement("span");
             dot.className = "step-dot";
             chip.append(dot, document.createTextNode(meta.label));
-            flow.appendChild(chip);
+            node.appendChild(chip);
+
+            const agentTools = toolsByAgent[a] || [];
+            if (agentTools.length) {
+              const toolList = document.createElement("div");
+              toolList.className = "node-tools";
+              for (const t of agentTools) {
+                const pill = document.createElement("span");
+                let cls = "tool-chip";
+                if (WRITE_TOOLS.has(t)) cls += " tool-write";
+                else if (GATE_TOOLS.has(t)) cls += " tool-gate";
+                pill.className = cls;
+                pill.textContent = t;
+                toolList.appendChild(pill);
+              }
+              node.appendChild(toolList);
+            }
+
+            flow.appendChild(node);
           });
-          tdAgents.appendChild(flow);
+          tdFlow.appendChild(flow);
         }
 
-        const tdTools = document.createElement("td");
-        const tools = item.tools_invoked || [];
-        if (!tools.length) {
-          tdTools.textContent = "-";
-        } else {
-          const wrap = document.createElement("div");
-          wrap.className = "tools-wrap";
-          for (const t of tools) {
-            const pill = document.createElement("span");
-            let cls = "tool-chip";
-            if (WRITE_TOOLS.has(t)) cls += " tool-write";
-            else if (GATE_TOOLS.has(t)) cls += " tool-gate";
-            pill.className = cls;
-            pill.textContent = t;
-            wrap.appendChild(pill);
-          }
-          tdTools.appendChild(wrap);
-        }
-
-        tr.append(tdId, tdRun, tdStatus, tdTrig, tdAgents, tdTools);
+        tr.append(tdId, tdRun, tdStatus, tdTrig, tdFlow);
         tbody.appendChild(tr);
       }
     }
