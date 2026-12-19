@@ -15,7 +15,9 @@ from fastapi import FastAPI, HTTPException
 from google.cloud import firestore
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Agent Factory Dispatcher", version="0.3.0")
+app = FastAPI(title="Agent Factory Dispatcher", version="0.4.0")
+
+SEVERITY_RANK = {"MINIMAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
 
 PROJECT_ID = os.getenv("GCP_PROJECT", "zy-af-factory-prod")
 LEASE_TTL_SECONDS = int(os.getenv("LEASE_TTL_SECONDS", "1800"))
@@ -54,6 +56,14 @@ class DispatchRequest(BaseModel):
     labels: list[str] = Field(default_factory=list)
     trigger: str = Field(default="webhook", pattern="^(poll|webhook)$")
     prompt: str | None = Field(default=None)
+
+
+class CodeMenderRequest(BaseModel):
+    repository: str = Field(default="app", min_length=1)
+    trigger: str = Field(default="cloudbuild", pattern="^(cloudbuild|schedule|manual)$")
+    min_severity: str = Field(default="HIGH", pattern="^(CRITICAL|HIGH|MEDIUM|LOW)$")
+    branch_name: str | None = Field(default=None)
+    dry_run: bool = False
 
 
 @firestore.transactional
@@ -321,3 +331,170 @@ def list_leases() -> dict[str, Any]:
             }
         )
     return {"leases": items}
+
+
+def _find_open_security_pr(repository: str) -> dict[str, str] | None:
+    """Return the first open `agent/sec-*` PR in `repository` to deduplicate CodeMender runs."""
+    url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/pullRequests"
+    )
+    resp = requests.get(url, headers=_adc_headers(), timeout=15)
+    if resp.status_code >= 300:
+        return None
+    for pr in resp.json().get("pullRequests", []):
+        if pr.get("state") != "OPEN":
+            continue
+        head_ref = ((pr.get("head") or {}).get("ref") or "").strip()
+        if head_ref.startswith("agent/sec-"):
+            return {"name": pr.get("name", ""), "head_ref": head_ref, "title": pr.get("title", "")}
+    return None
+
+
+def _list_fixable_cves(min_severity: str = "HIGH", max_results: int = 100) -> list[dict[str, Any]]:
+    """Query Artifact Analysis for fixable CVEs at or above `min_severity`."""
+    threshold = SEVERITY_RANK.get(min_severity.upper(), 4)
+    url = f"https://containeranalysis.googleapis.com/v1/projects/{SSM_PROJECT}/occurrences"
+    resp = requests.get(
+        url,
+        headers=_adc_headers(),
+        params={"filter": 'kind="VULNERABILITY"', "pageSize": max(1, min(int(max_results), 100))},
+        timeout=20,
+    )
+    if resp.status_code >= 300:
+        raise RuntimeError(f"Container Analysis HTTP {resp.status_code}: {resp.text[:300]}")
+
+    fixable: list[dict[str, Any]] = []
+    for occ in resp.json().get("occurrences", []):
+        vuln = occ.get("vulnerability") or {}
+        if not vuln.get("fixAvailable"):
+            continue
+        sev = (vuln.get("effectiveSeverity") or vuln.get("severity") or "UNKNOWN").upper()
+        if SEVERITY_RANK.get(sev, 0) < threshold:
+            continue
+        pkgs = sorted(
+            {p.get("affectedPackage", "") for p in vuln.get("packageIssue") or [] if p.get("affectedPackage")}
+        )
+        fixable.append(
+            {
+                "severity": sev,
+                "cve": (vuln.get("shortDescription") or "")[:64],
+                "packages": pkgs,
+                "resource_uri": occ.get("resourceUri", ""),
+            }
+        )
+    return fixable
+
+
+@app.post("/codemender")
+def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
+    """Deduplicated, loop-safe CodeMender trigger for Cloud Build check-ins and nightly sweeps."""
+    if req.repository not in ALLOWED_REPOS:
+        raise HTTPException(status_code=400, detail=f"Repository '{req.repository}' is not allowed")
+
+    branch = (req.branch_name or "").strip()
+    if branch.startswith("agent/sec-"):
+        return {
+            "status": "skipped",
+            "reason": f"skipping '{branch}' to prevent CodeMender remediation loop",
+            "repository": req.repository,
+            "trigger": req.trigger,
+        }
+
+    open_pr = _find_open_security_pr(req.repository)
+    if open_pr is not None:
+        return {
+            "status": "skipped",
+            "reason": "open security remediation PR already exists",
+            "repository": req.repository,
+            "trigger": req.trigger,
+            "open_pr": open_pr,
+        }
+
+    try:
+        fixable_cves = _list_fixable_cves(min_severity=req.min_severity)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Container Analysis lookup failed: {exc}")
+
+    if not fixable_cves:
+        return {
+            "status": "clean",
+            "repository": req.repository,
+            "trigger": req.trigger,
+            "min_severity": req.min_severity,
+            "fixable_count": 0,
+        }
+
+    if req.dry_run:
+        return {
+            "status": "dry_run",
+            "repository": req.repository,
+            "trigger": req.trigger,
+            "min_severity": req.min_severity,
+            "fixable_count": len(fixable_cves),
+            "sample_cves": fixable_cves[:10],
+        }
+
+    run_id = f"sec-{uuid.uuid4().hex[:12]}"
+    actor = "codemender@zy-af-factory-prod.iam.gserviceaccount.com"
+    now = dt.datetime.now(dt.timezone.utc)
+    expires_at = now + dt.timedelta(seconds=LEASE_TTL_SECONDS)
+    doc_ref = get_db().collection("agent_leases").document(f"{req.repository}__codemender")
+
+    acquired, info = _acquire_lease_tx(
+        get_db().transaction(), doc_ref, run_id, actor, req.trigger, now, expires_at
+    )
+    if not acquired:
+        raise HTTPException(status_code=409, detail=info)
+
+    summary_lines = "\n".join(
+        f"- [{c['severity']}] {c['cve']} (packages: {', '.join(c['packages']) or 'unknown'})"
+        for c in fixable_cves[:10]
+    )
+    prompt = (
+        f"Run ID {run_id}: Transfer immediately to `codemender_agent` for repository '{req.repository}' "
+        f"(trigger={req.trigger}). Artifact Analysis found {len(fixable_cves)} fixable "
+        f"{req.min_severity}+ CVEs:\n{summary_lines}\n\n"
+        "Inspect `Dockerfile` and `requirements.txt` via `read_ssm_file`, apply minimal base-image "
+        "or dependency remediation on a validated `agent/sec-<slug>` branch via `push_agent_branch_commit`, "
+        "and open a PR for Human Gate 3 review. Never push to `main` or merge."
+    )
+
+    try:
+        engine_result = _invoke_agent_engine(
+            run_id=run_id,
+            repository=req.repository,
+            issue_number=0,
+            actor=actor,
+            prompt_override=prompt,
+        )
+        final_status = engine_result.get("status", "COMPLETED")
+        doc_ref.update(
+            {
+                "status": final_status,
+                "completed_at": dt.datetime.now(dt.timezone.utc),
+                "agents_invoked": engine_result.get("agents_invoked", []),
+                "tools_invoked": engine_result.get("tools_invoked", []),
+                "summary": engine_result.get("summary", ""),
+                "fixable_cve_count": len(fixable_cves),
+            }
+        )
+    except Exception as exc:
+        doc_ref.update(
+            {
+                "status": "FAILED",
+                "completed_at": dt.datetime.now(dt.timezone.utc),
+                "error": str(exc)[:500],
+            }
+        )
+        raise HTTPException(status_code=502, detail=f"CodeMender Agent Engine run failed: {exc}")
+
+    return {
+        "status": "dispatched",
+        "run_id": run_id,
+        "repository": req.repository,
+        "trigger": req.trigger,
+        "fixable_count": len(fixable_cves),
+        "lease_expires_at": expires_at.isoformat(),
+        "agent_engine": engine_result,
+    }
