@@ -39,6 +39,7 @@ steps:
           --region=${_REGION} \
           --image=${_AR_REPO}/${_SERVICE_NAME}:${SHORT_SHA} \
           --service-account=${_RUNTIME_SA} \
+          --timeout=900 \
           --no-allow-unauthenticated \
           --iap \
           --update-env-vars="GCP_PROJECT=zy-af-factory-prod,SSM_PROJECT=zy-af-source-ci,SSM_REGION=us-central1,SSM_API_HOST=securesourcemanager.googleapis.com" \

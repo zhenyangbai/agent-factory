@@ -440,6 +440,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
     .status-COMPLETED { color: #166534; border-color: #86efac; background: #dcfce7; }
     .status-IN_PROGRESS { color: #92400e; border-color: #fcd34d; background: #fef3c7; }
+    .status-TIMED_OUT { color: #9a3412; border-color: #fdba74; background: #ffedd5; }
     .status-FAILED { color: #991b1b; border-color: #fca5a5; background: #fee2e2; }
     .nowrap { white-space: nowrap; }
     .agent-flow {

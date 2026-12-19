@@ -313,7 +313,7 @@ def _invoke_agent_engine(
         url,
         headers={**_adc_headers(), "Content-Type": "application/json"},
         json=payload,
-        timeout=300,
+        timeout=840,
         stream=True,
     )
     if resp.status_code >= 300:
@@ -545,6 +545,7 @@ def list_leases() -> dict[str, Any]:
     repos_seen = {d.id.split("__", 1)[0] for d in docs if "__" in d.id}
     issue_titles_by_repo = {r: _fetch_ssm_issue_titles(r) for r in repos_seen if r in ALLOWED_REPOS}
 
+    now_utc = dt.datetime.now(dt.timezone.utc)
     items = []
     for d in docs:
         data = d.to_dict() or {}
@@ -561,19 +562,30 @@ def list_leases() -> dict[str, Any]:
             elif target_part.isdigit():
                 inferred_title = (issue_titles_by_repo.get(repo_part) or {}).get(int(target_part))
 
+        status = data.get("status")
+        expires_at = data.get("expires_at")
+        if status == "IN_PROGRESS" and isinstance(expires_at, dt.datetime):
+            exp_utc = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=dt.timezone.utc)
+            if exp_utc < now_utc:
+                status = "TIMED_OUT"
+
         items.append(
             {
                 "id": d.id,
                 "run_id": data.get("run_id"),
-                "status": data.get("status"),
+                "status": status,
                 "actor": data.get("actor"),
                 "trigger": data.get("trigger"),
                 "issue_title": inferred_title,
                 "acquired_at": _iso(data.get("acquired_at")),
                 "completed_at": _iso(data.get("completed_at")),
                 "updated_at": _iso(data.get("updated_at")),
-                "current_agent": data.get("current_agent"),
-                "current_action": data.get("current_action"),
+                "current_agent": None if status == "TIMED_OUT" else data.get("current_agent"),
+                "current_action": (
+                    "Lease TTL expired before dispatcher received completion"
+                    if status == "TIMED_OUT"
+                    else data.get("current_action")
+                ),
                 "agents_invoked": data.get("agents_invoked", []),
                 "tools_invoked": data.get("tools_invoked", []),
                 "agent_tools": data.get("agent_tools", {}),
