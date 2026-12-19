@@ -204,38 +204,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
     .section-head span { font-size: 0.82rem; color: var(--subtle); }
 
-    /* Four Human Gates (Figma amber cards with numbered circles) */
-    .gates-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 12px;
-      margin-bottom: 22px;
-    }
-    .gate-card {
-      background: var(--amber-soft);
-      border: 1.5px solid var(--amber-border);
-      border-radius: 12px;
-      padding: 14px 16px;
-      display: flex;
-      gap: 12px;
-      align-items: flex-start;
-    }
-    .gate-num {
-      flex: 0 0 26px;
-      height: 26px;
-      border-radius: 999px;
-      background: var(--amber);
-      color: #ffffff;
-      font-weight: 700;
-      font-size: 0.82rem;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      margin-top: 2px;
-    }
-    .gate-title { font-weight: 700; font-size: 0.92rem; color: #78350f; }
-    .gate-desc { font-size: 0.8rem; color: #92400e; margin-top: 2px; }
-
     /* Live KPI Cards */
     .kpi-grid {
       display: grid;
@@ -885,38 +853,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <!-- ============================================================ -->
     <div id="panel-architecture" class="tab-panel" role="tabpanel" aria-labelledby="tab-architecture" hidden>
 
-    <!-- Four Human Gates -->
-    <section class="gates-grid" aria-label="Four Human Gates">
-      <div class="gate-card">
-        <span class="gate-num">1</span>
-        <div>
-          <div class="gate-title">BRD Approval</div>
-          <div class="gate-desc">Native Google Docs Approvals API verified by <code>brd-converter</code> before creating REQ issues.</div>
-        </div>
-      </div>
-      <div class="gate-card">
-        <span class="gate-num">2</span>
-        <div>
-          <div class="gate-title">agent-ready Label</div>
-          <div class="gate-desc">Maintainer selects which SSM issues agents may build; atomic Firestore lease prevents races.</div>
-        </div>
-      </div>
-      <div class="gate-card">
-        <span class="gate-num">3</span>
-        <div>
-          <div class="gate-title">PR Merge to main</div>
-          <div class="gate-desc">Human CODEOWNERS approval + required Cloud Build &amp; preview E2E checks (no self-approval).</div>
-        </div>
-      </div>
-      <div class="gate-card">
-        <span class="gate-num">4</span>
-        <div>
-          <div class="gate-title">Cloud Deploy Prod Approval</div>
-          <div class="gate-desc">Manual release sign-off after staging canary, Binary Authorization, &amp; Verification Agent.</div>
-        </div>
-      </div>
-    </section>
-
     <!-- Embedded High-Res Figma Architecture Diagram -->
     <div class="section-head">
       <h2>System Architecture Diagram</h2>
@@ -1331,6 +1267,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
 
     const expandedLogIds = new Set();
+    let lastLeasesSig = "";
     let pollTimerId = null;
 
     function fmtTimestamp(iso) {
@@ -1357,11 +1294,27 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     function renderLeases(leases, repo) {
       const tbody = document.getElementById("leases-tbody");
-      tbody.replaceChildren();
       const filtered = (leases || []).filter((l) => !repo || (l.id || "").startsWith(repo + "__"));
       const hasLive = filtered.some((l) => l.status === "IN_PROGRESS");
       document.getElementById("lease-count").textContent =
         filtered.length + " lease(s)" + (hasLive ? " · ● Live polling every 3s" : "");
+
+      const sig = JSON.stringify({ repo, filtered });
+      if (sig === lastLeasesSig) {
+        tbody.querySelectorAll("[data-elapsed-start]").forEach((el) => {
+          el.textContent = fmtElapsed(el.dataset.elapsedStart, "", "IN_PROGRESS");
+        });
+        return hasLive;
+      }
+
+      const savedScrolls = new Map();
+      tbody.querySelectorAll("[data-scroll-key]").forEach((el) => {
+        const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+        savedScrolls.set(el.dataset.scrollKey, { top: el.scrollTop, atBottom });
+      });
+
+      lastLeasesSig = sig;
+      tbody.replaceChildren();
 
       if (!filtered.length) {
         const tr = document.createElement("tr");
@@ -1411,6 +1364,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         tMain.textContent = fmtTimestamp(item.acquired_at);
         const tSub = document.createElement("div");
         tSub.className = "time-sub";
+        if (st === "IN_PROGRESS" && item.acquired_at) {
+          tSub.dataset.elapsedStart = item.acquired_at;
+        }
         tSub.textContent = fmtElapsed(item.acquired_at, item.completed_at, st) || (item.actor ? item.actor.split("@")[0] : "");
         tdTime.append(tMain, tSub);
 
@@ -1510,12 +1466,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           if (logs.length) {
             const pre = document.createElement("pre");
             pre.className = "live-log-box";
+            pre.dataset.scrollKey = "log:" + leaseId;
             pre.textContent = logs.join("\\n");
             drawer.appendChild(pre);
           }
           if (item.error) {
             const errPre = document.createElement("pre");
             errPre.className = "live-log-box";
+            errPre.dataset.scrollKey = "err:" + leaseId;
             errPre.style.color = "#fca5a5";
             errPre.textContent = "ERROR: " + item.error;
             drawer.appendChild(errPre);
@@ -1523,6 +1481,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           if (item.summary) {
             const sumBox = document.createElement("div");
             sumBox.className = "run-summary-box";
+            sumBox.dataset.scrollKey = "sum:" + leaseId;
             sumBox.textContent = item.summary;
             drawer.appendChild(sumBox);
           }
@@ -1532,17 +1491,29 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         tr.append(tdPurpose, tdTime, tdStatus, tdFlow);
         tbody.appendChild(tr);
       }
+
+      tbody.querySelectorAll("[data-scroll-key]").forEach((el) => {
+        const key = el.dataset.scrollKey;
+        const saved = savedScrolls.get(key);
+        if (!saved) return;
+        if (key.startsWith("log:") && saved.atBottom && hasLive) {
+          el.scrollTop = el.scrollHeight;
+        } else {
+          el.scrollTop = saved.top;
+        }
+      });
+
       return hasLive;
     }
 
     function scheduleNextPoll(hasLive) {
       if (pollTimerId) clearTimeout(pollTimerId);
-      pollTimerId = setTimeout(loadDashboard, hasLive ? 3000 : 30000);
+      pollTimerId = setTimeout(() => loadDashboard(true), hasLive ? 3000 : 30000);
     }
 
-    async function loadDashboard() {
+    async function loadDashboard(isBackgroundPoll) {
       const repo = document.getElementById("repo-select").value;
-      setBanner("", "");
+      if (!isBackgroundPoll) setBanner("", "");
       try {
         const [metricsRes, leasesRes] = await Promise.all([
           fetch("/metrics?repository=" + encodeURIComponent(repo)),
