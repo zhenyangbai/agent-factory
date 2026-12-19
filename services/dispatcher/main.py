@@ -232,10 +232,10 @@ def control_tower_dashboard() -> HTMLResponse:
 @app.get("/assets/agent-factory-architecture.png")
 def architecture_diagram_png() -> FileResponse:
     """Serve the high-resolution Figma architecture diagram embedded in the Control Tower."""
-    candidates = [
-        Path(__file__).resolve().parent / "assets" / "agent-factory-architecture.png",
-        Path(__file__).resolve().parents[2] / "assets" / "agent-factory-architecture.png",
-    ]
+    resolved = Path(__file__).resolve()
+    candidates = [resolved.parent / "assets" / "agent-factory-architecture.png"]
+    if len(resolved.parents) > 2:
+        candidates.append(resolved.parents[2] / "assets" / "agent-factory-architecture.png")
     for path in candidates:
         if path.exists():
             return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
