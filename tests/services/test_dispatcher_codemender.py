@@ -9,8 +9,10 @@ import pytest
 
 
 def _load_dispatcher_module():
+    import google.auth  # Ensure real `google` namespace package is loaded before stubbing firestore.
+
     if "google.cloud.firestore" not in sys.modules:
-        google_mod = sys.modules.setdefault("google", types.ModuleType("google"))
+        google_mod = sys.modules["google"]
         cloud_mod = sys.modules.setdefault("google.cloud", types.ModuleType("google.cloud"))
         firestore_mod = types.ModuleType("google.cloud.firestore")
         firestore_mod.Client = object

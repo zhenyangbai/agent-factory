@@ -552,7 +552,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             </div>
             <div class="svc-desc">Enforces Gate 1 (Google Docs native Approvals via <code>/convert-gdoc</code> or <code>/convert</code>), parses <code>## REQ-NNN:</code> blocks, and idempotently upserts SSM issues.</div>
             <div class="svc-meta">
-              <span class="mono-pill">brd-converter-2og4mixpkq-uc.a.run.app</span>
+              <a class="mono-pill" href="https://zy-af-brd-converter.cloud.run/docs" target="_blank" rel="noopener">zy-af-brd-converter.cloud.run</a>
               <span class="mono-pill">SA: brd-converter@</span>
             </div>
           </div>
@@ -561,9 +561,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <span class="svc-name">ssm-mcp</span>
               <span class="iam-pill">IAM OIDC · MCP</span>
             </div>
-            <div class="svc-desc">Read-only Streamable-HTTP MCP gateway (<code>list_issues</code>, <code>list_pull_requests</code>, <code>validate_agent_branch</code>) for status agents and `zysobi` registry.</div>
+            <div class="svc-desc">Read-only Streamable-HTTP MCP gateway (<code>list_issues</code>, <code>list_pull_requests</code>, <code>validate_agent_branch</code>) for status agents and <code>zysobi</code> registry.</div>
             <div class="svc-meta">
-              <span class="mono-pill">ssm-mcp-2og4mixpkq-uc.a.run.app/mcp</span>
+              <a class="mono-pill" href="https://zy-af-ssm-mcp.cloud.run/mcp" target="_blank" rel="noopener">zy-af-ssm-mcp.cloud.run/mcp</a>
               <span class="mono-pill">SA: factory-status-agent@</span>
             </div>
           </div>
