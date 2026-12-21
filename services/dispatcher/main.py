@@ -13,11 +13,16 @@ import google.auth
 import google.auth.transport.requests
 import requests
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from google.cloud import firestore
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Agent Factory Dispatcher", version="0.6.0")
+try:
+    from atif_recorder import AtifRecorder, persist_trajectory
+except ImportError:
+    from services.dispatcher.atif_recorder import AtifRecorder, persist_trajectory
+
+app = FastAPI(title="Agent Factory Dispatcher", version="0.7.0")
 
 SEVERITY_RANK = {"MINIMAL": 1, "LOW": 2, "MEDIUM": 3, "HIGH": 4, "CRITICAL": 5}
 
@@ -29,6 +34,8 @@ SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
 BRD_CONVERTER_URL = os.getenv("BRD_CONVERTER_URL", "https://brd-converter-2og4mixpkq-uc.a.run.app").rstrip("/")
+ATIF_TRAJECTORY_DIR = Path(os.getenv("ATIF_TRAJECTORY_DIR", "/tmp/atif-trajectories"))
+ATIF_GCS_BUCKET = os.getenv("ATIF_GCS_BUCKET", "").strip()
 ALLOWED_REPOS = {
     r.strip()
     for r in os.getenv("ALLOWED_REPOS", "app,agent-factory,sandbox").split(",")
@@ -145,42 +152,17 @@ def _fetch_ssm_issue_titles(repository: str) -> dict[int, str]:
     return titles
 
 
-def _format_tool_args(args: Any) -> str:
-    if not isinstance(args, dict) or not args:
-        return ""
-    skip_keys = {"file_contents", "files", "content", "body", "markdown_body", "patch"}
-    parts: list[str] = []
-    for k, v in list(args.items())[:5]:
-        if k in skip_keys:
-            if isinstance(v, dict):
-                parts.append(f"{k}=<{len(v)} file(s)>")
-            else:
-                parts.append(f"{k}=<{len(str(v))} chars>")
-            continue
-        s = str(v).replace("\n", " ").strip()
-        if len(s) > 48:
-            s = s[:45] + "..."
-        parts.append(f"{k}={s!r}")
-    return ", ".join(parts)
-
-
 def _stream_agent_engine_events(
     raw_lines: Any,
     on_progress: Any = None,
+    *,
+    run_id: str = "run-local",
+    user_prompt: str = "",
+    blob_dir: Path | None = None,
 ) -> dict[str, Any]:
-    agents_invoked: list[str] = []
-    tools_invoked: list[str] = []
-    agent_tools: dict[str, list[str]] = {}
-    live_logs: list[str] = []
-    text_chunks: list[str] = []
-    current_agent: str | None = None
-    current_action: str | None = None
-
-    def _append_log(msg: str) -> None:
-        ts = dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S")
-        live_logs.append(f"{ts} {msg}")
-        if len(live_logs) > 60:
-            del live_logs[:-60]
+    recorder = AtifRecorder(run_id=run_id, blob_dir=blob_dir)
+    if user_prompt:
+        recorder.record_user_prompt(user_prompt)
 
     for line in raw_lines:
         if isinstance(line, bytes):
@@ -197,85 +179,27 @@ def _stream_agent_engine_events(
         except json.JSONDecodeError:
             continue
 
-        changed = False
-        author = event.get("author")
-        if author:
-            if author != current_agent:
-                current_agent = author
-                current_action = "thinking..."
-                _append_log(f"[{author}] active")
-                changed = True
-            if author not in agents_invoked:
-                agents_invoked.append(author)
-
-        content = event.get("content") or {}
-        for part in content.get("parts") or []:
-            if not isinstance(part, dict):
-                continue
-            fc = part.get("function_call") or part.get("functionCall")
-            if isinstance(fc, dict) and fc.get("name"):
-                name = str(fc["name"])
-                if name not in tools_invoked:
-                    tools_invoked.append(name)
-                if author:
-                    bucket = agent_tools.setdefault(author, [])
-                    if name not in bucket:
-                        bucket.append(name)
-                arg_str = _format_tool_args(fc.get("args"))
-                current_action = f"calling {name}"
-                _append_log(f"[{author or 'agent'}] → {name}({arg_str})")
-                changed = True
-
-            fr = part.get("function_response") or part.get("functionResponse")
-            if isinstance(fr, dict) and fr.get("name"):
-                rname = str(fr["name"])
-                resp_obj = fr.get("response")
-                status_hint = ""
-                if isinstance(resp_obj, dict):
-                    if resp_obj.get("error"):
-                        status_hint = f" ERROR: {str(resp_obj['error'])[:80]}"
-                    elif resp_obj.get("status"):
-                        status_hint = f" ({resp_obj['status']})"
-                    elif resp_obj.get("pr_number"):
-                        status_hint = f" (PR #{resp_obj['pr_number']})"
-                current_action = f"completed {rname}"
-                _append_log(f"[{author or 'agent'}] ✓ {rname}{status_hint}")
-                changed = True
-
-            if part.get("text"):
-                txt = str(part["text"]).strip()
-                if txt:
-                    text_chunks.append(txt)
-                    snippet = txt.splitlines()[0].strip()[:140]
-                    if snippet:
-                        current_action = snippet[:80]
-                        _append_log(f"[{author or 'agent'}] {snippet}")
-                        changed = True
-
+        changed = recorder.record_sse_event(event)
         if changed and callable(on_progress):
             on_progress(
                 {
-                    "current_agent": current_agent,
-                    "current_action": current_action,
-                    "agents_invoked": list(agents_invoked),
-                    "tools_invoked": list(tools_invoked),
-                    "agent_tools": {k: list(v) for k, v in agent_tools.items()},
-                    "live_logs": list(live_logs),
+                    "current_agent": recorder.current_agent,
+                    "agents_invoked": list(recorder.agents_invoked),
+                    "atif_metrics": dict(recorder.doc["final_metrics"]),
                 }
             )
 
-    final_text = "\n\n".join(text_chunks[-3:]) if text_chunks else ""
+    trajectory = recorder.finalize()
     return {
-        "agents_invoked": agents_invoked,
-        "tools_invoked": tools_invoked,
-        "agent_tools": agent_tools,
-        "live_logs": live_logs,
-        "summary": final_text[:3000],
+        "agents_invoked": list(recorder.agents_invoked),
+        "atif_metrics": dict(trajectory["final_metrics"]),
+        "trajectory": trajectory,
+        "summary": recorder.summary_text(),
     }
 
 
-def _parse_agent_engine_events(raw_lines: list[str]) -> dict[str, Any]:
-    return _stream_agent_engine_events(raw_lines)
+def _parse_agent_engine_events(raw_lines: list[str], *, run_id: str = "run-local") -> dict[str, Any]:
+    return _stream_agent_engine_events(raw_lines, run_id=run_id)
 
 
 def _invoke_agent_engine(
@@ -309,9 +233,10 @@ def _invoke_agent_engine(
             "message": message,
         },
     }
+    headers = _adc_headers()
     resp = requests.post(
         url,
-        headers={**_adc_headers(), "Content-Type": "application/json"},
+        headers={**headers, "Content-Type": "application/json"},
         json=payload,
         timeout=840,
         stream=True,
@@ -320,7 +245,7 @@ def _invoke_agent_engine(
         raise RuntimeError(f"Agent Engine HTTP {resp.status_code}: {resp.text[:500]}")
 
     last_flush = [0.0]
-    last_sig = [""]
+    last_agent = [""]
 
     def _flush_progress(state: dict[str, Any]) -> None:
         if doc_ref is None:
@@ -328,31 +253,44 @@ def _invoke_agent_engine(
         import time
 
         now_mono = time.monotonic()
-        sig = f"{state.get('current_agent')}|{state.get('current_action')}"
-        if sig == last_sig[0] and (now_mono - last_flush[0]) < 1.5:
+        cur = str(state.get("current_agent") or "")
+        if cur == last_agent[0] and (now_mono - last_flush[0]) < 2.0:
             return
         last_flush[0] = now_mono
-        last_sig[0] = sig
+        last_agent[0] = cur
         try:
             doc_ref.update(
                 {
                     "current_agent": state.get("current_agent"),
-                    "current_action": state.get("current_action"),
                     "agents_invoked": state.get("agents_invoked", []),
-                    "tools_invoked": state.get("tools_invoked", []),
-                    "agent_tools": state.get("agent_tools", {}),
-                    "live_logs": state.get("live_logs", []),
+                    "atif_metrics": state.get("atif_metrics", {}),
                     "updated_at": dt.datetime.now(dt.timezone.utc),
                 }
             )
         except Exception:
             pass
 
-    parsed = _stream_agent_engine_events(resp.iter_lines(decode_unicode=True), on_progress=_flush_progress)
+    parsed = _stream_agent_engine_events(
+        resp.iter_lines(decode_unicode=True),
+        on_progress=_flush_progress,
+        run_id=run_id,
+        user_prompt=message,
+        blob_dir=ATIF_TRAJECTORY_DIR / run_id / "blobs",
+    )
+    trajectory_uri = persist_trajectory(
+        run_id,
+        parsed["trajectory"],
+        local_dir=ATIF_TRAJECTORY_DIR,
+        gcs_bucket=ATIF_GCS_BUCKET,
+        auth_headers=headers,
+    )
     return {
         "status": "COMPLETED",
         "agent_engine_resource": AGENT_ENGINE_RESOURCE,
-        **parsed,
+        "agents_invoked": parsed["agents_invoked"],
+        "atif_metrics": parsed["atif_metrics"],
+        "trajectory_uri": trajectory_uri,
+        "summary": parsed["summary"],
     }
 
 
@@ -481,13 +419,10 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
 
     issue_titles = _fetch_ssm_issue_titles(req.repository)
     issue_title = issue_titles.get(req.issue_number) or f"SSM Issue #{req.issue_number}"
-    start_ts = now.strftime("%H:%M:%S")
     doc_ref.update(
         {
             "issue_title": issue_title,
             "current_agent": "agent_factory_orchestrator",
-            "current_action": f"Dispatching {req.repository}#{req.issue_number} to Agent Engine...",
-            "live_logs": [f"{start_ts} [dispatcher] Lease acquired for {req.repository}#{req.issue_number} — {issue_title}"],
             "updated_at": now,
         }
     )
@@ -508,11 +443,9 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
                 "completed_at": dt.datetime.now(dt.timezone.utc),
                 "updated_at": dt.datetime.now(dt.timezone.utc),
                 "current_agent": None,
-                "current_action": "Completed",
                 "agents_invoked": engine_result.get("agents_invoked", []),
-                "tools_invoked": engine_result.get("tools_invoked", []),
-                "agent_tools": engine_result.get("agent_tools", {}),
-                "live_logs": engine_result.get("live_logs", []),
+                "atif_metrics": engine_result.get("atif_metrics", {}),
+                "trajectory_uri": engine_result.get("trajectory_uri"),
                 "summary": engine_result.get("summary", ""),
             }
         )
@@ -523,7 +456,6 @@ def handle_agent_trigger(req: DispatchRequest) -> dict[str, Any]:
                 "completed_at": dt.datetime.now(dt.timezone.utc),
                 "updated_at": dt.datetime.now(dt.timezone.utc),
                 "current_agent": None,
-                "current_action": f"Failed: {str(exc)[:120]}",
                 "error": str(exc)[:500],
             }
         )
@@ -581,21 +513,45 @@ def list_leases() -> dict[str, Any]:
                 "completed_at": _iso(data.get("completed_at")),
                 "updated_at": _iso(data.get("updated_at")),
                 "current_agent": None if status == "TIMED_OUT" else data.get("current_agent"),
-                "current_action": (
-                    "Lease TTL expired before dispatcher received completion"
-                    if status == "TIMED_OUT"
-                    else data.get("current_action")
-                ),
                 "agents_invoked": data.get("agents_invoked", []),
-                "tools_invoked": data.get("tools_invoked", []),
-                "agent_tools": data.get("agent_tools", {}),
-                "live_logs": data.get("live_logs", []),
+                "atif_metrics": data.get("atif_metrics", {}),
+                "trajectory_uri": data.get("trajectory_uri"),
                 "summary": data.get("summary", ""),
                 "error": data.get("error"),
             }
         )
     items.sort(key=lambda x: x.get("acquired_at") or "", reverse=True)
     return {"leases": items}
+
+
+@app.get("/leases/{run_id}/trajectory")
+def get_lease_trajectory(run_id: str) -> JSONResponse:
+    """Serve the ATIF v2.0 trajectory JSON for a dispatched run."""
+    safe_id = "".join(ch for ch in run_id if ch.isalnum() or ch in ("-", "_"))
+    if not safe_id or safe_id != run_id:
+        raise HTTPException(status_code=400, detail="Invalid run_id")
+
+    local_path = ATIF_TRAJECTORY_DIR / safe_id / "trajectory.json"
+    if local_path.exists():
+        data = json.loads(local_path.read_text(encoding="utf-8"))
+        return JSONResponse(
+            content=data,
+            headers={"Content-Disposition": f'inline; filename="{safe_id}.atif.json"'},
+        )
+
+    if ATIF_GCS_BUCKET:
+        obj_url = (
+            f"https://storage.googleapis.com/storage/v1/b/{ATIF_GCS_BUCKET}/o/"
+            f"trajectories%2F{safe_id}%2Ftrajectory.json?alt=media"
+        )
+        resp = requests.get(obj_url, headers=_adc_headers(), timeout=20)
+        if resp.status_code < 300:
+            return JSONResponse(
+                content=resp.json(),
+                headers={"Content-Disposition": f'inline; filename="{safe_id}.atif.json"'},
+            )
+
+    raise HTTPException(status_code=404, detail=f"ATIF trajectory not found for run '{safe_id}'")
 
 
 def _find_open_security_pr(repository: str) -> dict[str, str] | None:
@@ -725,13 +681,10 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
         "and open a PR for Human Gate 3 review. Never push to `main` or merge."
     )
 
-    start_ts = now.strftime("%H:%M:%S")
     doc_ref.update(
         {
             "issue_title": f"CodeMender Security Sweep ({len(fixable_cves)} fixable {req.min_severity}+ CVEs)",
             "current_agent": "codemender_agent",
-            "current_action": f"Auditing {len(fixable_cves)} fixable {req.min_severity}+ CVEs...",
-            "live_logs": [f"{start_ts} [dispatcher] CodeMender triggered ({req.trigger}) — {len(fixable_cves)} fixable CVEs"],
             "updated_at": now,
         }
     )
@@ -752,11 +705,9 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
                 "completed_at": dt.datetime.now(dt.timezone.utc),
                 "updated_at": dt.datetime.now(dt.timezone.utc),
                 "current_agent": None,
-                "current_action": "Completed",
                 "agents_invoked": engine_result.get("agents_invoked", []),
-                "tools_invoked": engine_result.get("tools_invoked", []),
-                "agent_tools": engine_result.get("agent_tools", {}),
-                "live_logs": engine_result.get("live_logs", []),
+                "atif_metrics": engine_result.get("atif_metrics", {}),
+                "trajectory_uri": engine_result.get("trajectory_uri"),
                 "summary": engine_result.get("summary", ""),
                 "fixable_cve_count": len(fixable_cves),
             }
@@ -768,7 +719,6 @@ def trigger_codemender(req: CodeMenderRequest) -> dict[str, Any]:
                 "completed_at": dt.datetime.now(dt.timezone.utc),
                 "updated_at": dt.datetime.now(dt.timezone.utc),
                 "current_agent": None,
-                "current_action": f"Failed: {str(exc)[:120]}",
                 "error": str(exc)[:500],
             }
         )

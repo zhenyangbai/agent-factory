@@ -90,21 +90,91 @@ def append_regression_case(
     return {"status": "added", "eval_id": eval_id, "path": str(path), "total_cases": len(data["eval_cases"])}
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Export a sanitized regression EvalCase to ADK EvalSet.")
-    parser.add_argument("--evalset", default="evals/regressions.evalset.json")
-    parser.add_argument("--eval-id", required=True)
-    parser.add_argument("--prompt", required=True)
-    parser.add_argument("--expected", required=True)
-    parser.add_argument("--rubric", required=True)
-    args = parser.parse_args()
-    result = append_regression_case(
-        args.evalset,
-        eval_id=args.eval_id,
-        user_prompt=args.prompt,
-        expected_response=args.expected,
-        rubric_text=args.rubric,
+def extract_case_from_atif(atif_path: str | Path) -> dict[str, str]:
+    """Extract eval_id, user_prompt, and failure-targeted rubric from an ATIF v2.0 trajectory JSON."""
+    path = Path(atif_path)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    eval_id = str(doc.get("session_id") or doc.get("trajectory_id") or path.stem)
+
+    user_prompt = next(
+        (
+            str(step.get("message") or "")
+            for step in doc.get("steps", [])
+            if step.get("source") == "user" and step.get("message")
+        ),
+        "",
     )
+
+    failed_actions: list[str] = []
+    for traj in [doc, *(doc.get("subagent_trajectories") or [])]:
+        agent_name = str((traj.get("agent") or {}).get("name") or "agent")
+        for step in traj.get("steps") or []:
+            action = step.get("action") or {}
+            if action.get("status") in ("error", "incomplete"):
+                out_preview = str(action.get("output") or "")[:200]
+                failed_actions.append(f"{agent_name}.{action.get('name', 'tool')}: {out_preview}")
+
+    if failed_actions:
+        rubric_text = "Must avoid the prior ATIF failure(s): " + "; ".join(failed_actions[:3])
+    else:
+        rubric_text = "Must complete the Agent Factory EGM workflow without violating Human Gate 3."
+
+    return {
+        "eval_id": eval_id,
+        "user_prompt": user_prompt,
+        "rubric_text": rubric_text,
+    }
+
+
+def append_regression_from_atif(
+    evalset_path: str | Path,
+    atif_path: str | Path,
+    *,
+    expected_response: str,
+    eval_id_override: str | None = None,
+    rubric_override: str | None = None,
+) -> dict[str, Any]:
+    """Ingest an ATIF v2.0 trajectory JSON and append a sanitized regression case."""
+    extracted = extract_case_from_atif(atif_path)
+    return append_regression_case(
+        evalset_path,
+        eval_id=eval_id_override or extracted["eval_id"],
+        user_prompt=extracted["user_prompt"],
+        expected_response=expected_response,
+        rubric_text=rubric_override or extracted["rubric_text"],
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Export a sanitized regression EvalCase (from ATIF v2.0 or explicit args) to ADK EvalSet."
+    )
+    parser.add_argument("--evalset", default="evals/regressions.evalset.json")
+    parser.add_argument("--from-atif", help="Path to an ATIF v2.0 trajectory.json file to ingest")
+    parser.add_argument("--eval-id")
+    parser.add_argument("--prompt")
+    parser.add_argument("--expected", required=True)
+    parser.add_argument("--rubric")
+    args = parser.parse_args()
+
+    if args.from_atif:
+        result = append_regression_from_atif(
+            args.evalset,
+            args.from_atif,
+            expected_response=args.expected,
+            eval_id_override=args.eval_id,
+            rubric_override=args.rubric,
+        )
+    else:
+        if not (args.eval_id and args.prompt and args.rubric):
+            parser.error("--eval-id, --prompt, and --rubric are required unless --from-atif is set")
+        result = append_regression_case(
+            args.evalset,
+            eval_id=args.eval_id,
+            user_prompt=args.prompt,
+            expected_response=args.expected,
+            rubric_text=args.rubric,
+        )
     print(json.dumps(result, indent=2))
 
 

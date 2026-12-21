@@ -500,18 +500,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .node-state-icon.state-done { color: #16a34a; }
     .node-state-icon.state-failed { color: #dc2626; }
     .node-state-icon.state-pending { color: #94a3b8; }
-    .node-live-action {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.66rem;
-      color: #b45309;
-      background: #fef3c7;
-      border-radius: 5px;
-      padding: 2px 6px;
-      max-width: 220px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
     .agent-step {
       display: inline-flex;
       align-items: center;
@@ -540,107 +528,28 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .a-tester .step-dot { background: #0d9488; }
     .a-sec { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
     .a-sec .step-dot { background: #dc2626; }
-    .node-tools {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 3px;
-      padding-left: 2px;
-      width: 100%;
-    }
-    .tool-chip {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.67rem;
-      padding: 1px 6px;
-      border-radius: 5px;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      color: #334155;
-      word-break: break-all;
-    }
-    .tool-chip.tool-write { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }
-    .tool-chip.tool-gate { background: #ecfdf5; border-color: #a7f3d0; color: #047857; font-weight: 600; }
-    .tool-chip.tool-running {
-      background: #fef3c7;
-      border-color: #f59e0b;
-      color: #92400e;
-      font-weight: 700;
-      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
-    }
-    .stage-inspector {
-      margin-top: 8px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      border: 1.5px solid var(--blue-border);
-      background: #f8fafc;
-      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06);
-    }
-    .stage-inspector-head {
+    .atif-bar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
       gap: 8px;
+      margin-top: 6px;
+      font-size: 0.73rem;
+      color: var(--muted);
     }
-    .stage-inspector-title {
+    .atif-link {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .stage-state-pill {
-      font-size: 0.66rem;
-      font-weight: 700;
-      padding: 1px 7px;
-      border-radius: 999px;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-    }
-    .stage-state-pill.st-running { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
-    .stage-state-pill.st-done { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
-    .stage-state-pill.st-failed { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
-    .stage-state-pill.st-pending { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
-    .stage-inspector-meta {
-      font-size: 0.72rem;
-      color: var(--subtle);
-    }
-    .stage-close-btn {
-      appearance: none;
-      background: #ffffff;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      color: var(--muted);
-      font-size: 0.74rem;
-      font-weight: 700;
-      padding: 2px 8px;
-      cursor: pointer;
-    }
-    .stage-close-btn:hover { background: #f1f5f9; color: var(--text); }
-    .stage-inspector-desc {
-      font-size: 0.76rem;
-      color: var(--muted);
-      margin: 5px 0 6px;
-    }
-    .stage-inspector-tools {
-      display: flex;
-      flex-wrap: wrap;
       gap: 4px;
-      margin-bottom: 6px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--blue-border);
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-weight: 600;
+      text-decoration: none;
     }
-    .stage-empty-log {
-      font-size: 0.74rem;
-      color: var(--subtle);
-      background: #ffffff;
-      border: 1px dashed var(--border);
-      border-radius: 7px;
-      padding: 8px 10px;
-      margin-top: 4px;
-    }
-    .flow-hint {
-      font-size: 0.68rem;
-      color: var(--subtle);
-      margin-top: 4px;
-    }
+    .atif-link:hover { background: #dbeafe; }
     .run-title { font-weight: 700; color: var(--text); font-size: 0.84rem; margin-bottom: 2px; line-height: 1.3; }
     .run-title a { color: var(--blue); text-decoration: none; }
     .run-title a:hover { text-decoration: underline; }
@@ -687,20 +596,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       color: var(--muted);
       user-select: none;
     }
-    pre.live-log-box {
-      margin: 6px 0 4px;
-      padding: 8px 10px;
-      background: #0f172a;
-      color: #e2e8f0;
-      border-radius: 7px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.7rem;
-      line-height: 1.45;
-      max-height: 220px;
-      overflow-y: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
     .run-summary-box {
       margin: 6px 0 4px;
       padding: 8px 10px;
@@ -711,6 +606,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       color: var(--muted);
       max-height: 160px;
       overflow-y: auto;
+      white-space: pre-wrap;
+    }
+    .run-error-box {
+      margin: 6px 0 4px;
+      padding: 8px 10px;
+      background: #fef2f2;
+      border: 1px solid #fca5a5;
+      border-radius: 7px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.72rem;
+      color: #991b1b;
       white-space: pre-wrap;
     }
 
@@ -1368,69 +1274,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       "hydrogen_tester",
     ];
 
-    const WRITE_TOOLS = new Set([
-      "push_agent_branch_commit",
-      "push_goldfish_test_commit",
-      "push_independent_test_commit",
-      "create_ssm_pull_request",
-      "post_ssm_pr_comment",
-      "convert_brd_to_ssm_issues",
-      "convert_gdoc_brd_to_ssm_issues",
-    ]);
-    const GATE_TOOLS = new Set([
-      "validate_agent_branch",
-      "extract_linked_issues",
-      "trigger_pr_verification",
-      "check_staging_readiness",
-      "approve_and_exit_loop",
-      "list_container_vulnerabilities",
-    ]);
-
-    // Fallback owner priority for historical leases recorded before per-agent `agent_tools` tracking.
-    const TOOL_OWNER_PRIORITY = {
-      transfer_to_agent: ["agent_factory_orchestrator"],
-      get_ssm_issue: ["carbon_planner", "neon_coder", "quick_planner"],
-      list_ssm_issues: ["carbon_planner", "brd_intake_agent", "factory_status_agent", "quick_planner"],
-      list_ssm_files: ["carbon_planner", "goldfish_design_critic", "neon_coder", "codemender_agent"],
-      read_ssm_file: ["carbon_planner", "goldfish_design_critic", "neon_coder", "codemender_agent", "helium_tester", "hydrogen_tester"],
-      list_ssm_pull_requests: ["carbon_planner", "neon_coder", "helium_tester", "hydrogen_tester", "codemender_agent", "factory_status_agent"],
-      validate_agent_branch: ["goldfish_readiness_auditor", "neon_coder", "codemender_agent"],
-      extract_linked_issues: ["neon_coder", "codemender_agent"],
-      push_agent_branch_commit: ["neon_coder", "codemender_agent"],
-      create_ssm_pull_request: ["neon_coder", "codemender_agent"],
-      push_goldfish_test_commit: ["helium_tester", "hydrogen_tester"],
-      push_independent_test_commit: ["helium_tester", "hydrogen_tester"],
-      trigger_pr_verification: ["helium_tester", "hydrogen_tester"],
-      check_staging_readiness: ["helium_tester", "hydrogen_tester", "quick_tester"],
-      post_ssm_pr_comment: ["helium_tester", "hydrogen_tester"],
-      approve_and_exit_loop: ["helium_tester", "hydrogen_tester"],
-      list_container_vulnerabilities: ["codemender_agent"],
-      convert_brd_to_ssm_issues: ["brd_intake_agent"],
-      convert_gdoc_brd_to_ssm_issues: ["brd_intake_agent"],
-      get_factory_status: ["factory_status_agent"],
-    };
-
-    function resolveToolsByAgent(item) {
-      const recorded = item.agent_tools;
-      if (recorded && typeof recorded === "object" && Object.keys(recorded).length > 0) {
-        return recorded;
-      }
-      const agents = item.agents_invoked || [];
-      const tools = item.tools_invoked || [];
-      const map = {};
-      for (const a of agents) map[a] = [];
-      for (const t of tools) {
-        const owners = TOOL_OWNER_PRIORITY[t] || [];
-        const matched = owners.find((o) => agents.includes(o)) || agents[agents.length - 1];
-        if (matched) {
-          map[matched].push(t);
-        }
-      }
-      return map;
-    }
-
-    const expandedLogIds = new Set();
-    const selectedStageByLease = new Map();
     let lastLeasesSig = "";
     let pollTimerId = null;
 
@@ -1464,129 +1307,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         }
       }
       return stages;
-    }
-
-    function getStageLogs(item, agentName) {
-      const logs = item.live_logs || [];
-      const tag = "[" + agentName + "]";
-      const includeDispatcher = agentName === "agent_factory_orchestrator" || agentName === "codemender_agent";
-      return logs.filter((line) => line.includes(tag) || (includeDispatcher && line.includes("[dispatcher]")));
-    }
-
-    function getActiveToolName(item, agentName) {
-      if (item.status !== "IN_PROGRESS" || item.current_agent !== agentName) return "";
-      const act = item.current_action || "";
-      return act.startsWith("calling ") ? act.slice(8).trim() : "";
-    }
-
-    function renderStageInspector(container, item, leaseId, stages, toolsByAgent, flowEl) {
-      container.replaceChildren();
-      const selectedAgent = selectedStageByLease.get(leaseId);
-      if (!selectedAgent) {
-        container.hidden = true;
-        return;
-      }
-      const stage = stages.find((s) => s.agent === selectedAgent);
-      if (!stage) {
-        selectedStageByLease.delete(leaseId);
-        container.hidden = true;
-        return;
-      }
-
-      container.hidden = false;
-      const meta = AGENT_META[selectedAgent] || { label: selectedAgent, cls: "a-router", desc: "" };
-      const stageLogs = getStageLogs(item, selectedAgent);
-      const stageTools = toolsByAgent[selectedAgent] || [];
-      const activeTool = getActiveToolName(item, selectedAgent);
-
-      const head = document.createElement("div");
-      head.className = "stage-inspector-head";
-
-      const titleGroup = document.createElement("div");
-      titleGroup.className = "stage-inspector-title";
-
-      const chip = document.createElement("span");
-      chip.className = "agent-step " + meta.cls;
-      const dot = document.createElement("span");
-      dot.className = "step-dot";
-      chip.append(dot, document.createTextNode(meta.label));
-
-      const statePill = document.createElement("span");
-      statePill.className = "stage-state-pill st-" + stage.state;
-      statePill.textContent = stage.state === "running" ? "Running now" : stage.state === "done" ? "Completed" : stage.state === "failed" ? "Failed" : "Pending";
-
-      const metaSpan = document.createElement("span");
-      metaSpan.className = "stage-inspector-meta";
-      metaSpan.textContent = stageLogs.length + " log event(s)" + (stageTools.length ? " · " + stageTools.length + " tool(s)" : "");
-
-      titleGroup.append(chip, statePill, metaSpan);
-
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "stage-close-btn";
-      closeBtn.textContent = "Close ×";
-      closeBtn.addEventListener("click", () => {
-        selectedStageByLease.delete(leaseId);
-        flowEl.querySelectorAll(".agent-node.node-selected").forEach((n) => n.classList.remove("node-selected"));
-        container.replaceChildren();
-        container.hidden = true;
-      });
-
-      head.append(titleGroup, closeBtn);
-      container.appendChild(head);
-
-      if (meta.desc) {
-        const desc = document.createElement("div");
-        desc.className = "stage-inspector-desc";
-        desc.textContent = meta.desc;
-        container.appendChild(desc);
-      }
-
-      if (stage.state === "running") {
-        const liveBar = document.createElement("div");
-        liveBar.className = "live-activity";
-        liveBar.style.marginTop = "2px";
-        liveBar.style.marginBottom = "6px";
-        const pulse = document.createElement("span");
-        pulse.className = "pulse-dot";
-        liveBar.append(pulse, document.createTextNode("Live: " + (item.current_action || "thinking...")));
-        container.appendChild(liveBar);
-      }
-
-      if (stageTools.length) {
-        const toolsRow = document.createElement("div");
-        toolsRow.className = "stage-inspector-tools";
-        for (const t of stageTools) {
-          const pill = document.createElement("span");
-          let cls = "tool-chip";
-          if (t === activeTool) cls += " tool-running";
-          else if (WRITE_TOOLS.has(t)) cls += " tool-write";
-          else if (GATE_TOOLS.has(t)) cls += " tool-gate";
-          pill.className = cls;
-          pill.textContent = t === activeTool ? "● " + t : t;
-          toolsRow.appendChild(pill);
-        }
-        container.appendChild(toolsRow);
-      }
-
-      if (stageLogs.length) {
-        const pre = document.createElement("pre");
-        pre.className = "live-log-box";
-        pre.dataset.scrollKey = "stage:" + leaseId + ":" + selectedAgent;
-        pre.textContent = stageLogs.join("\\n");
-        container.appendChild(pre);
-      } else {
-        const empty = document.createElement("div");
-        empty.className = "stage-empty-log";
-        if (stage.state === "pending") {
-          empty.textContent = "Waiting for earlier pipeline stages to complete before " + meta.label + " runs.";
-        } else if ((item.live_logs || []).length > 0) {
-          empty.textContent = "No stage-tagged log lines recorded for " + selectedAgent + " (see full Verbose Logs below).";
-        } else {
-          empty.textContent = "No verbose logs were recorded for this historical run. Tools invoked: " + (stageTools.length ? stageTools.join(", ") : "none") + ".";
-        }
-        container.appendChild(empty);
-      }
     }
 
     function fmtTimestamp(iso) {
@@ -1625,12 +1345,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         });
         return hasLive;
       }
-
-      const savedScrolls = new Map();
-      tbody.querySelectorAll("[data-scroll-key]").forEach((el) => {
-        const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
-        savedScrolls.set(el.dataset.scrollKey, { top: el.scrollTop, atBottom });
-      });
 
       lastLeasesSig = sig;
       tbody.replaceChildren();
@@ -1700,128 +1414,29 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         trigDiv.textContent = "via " + (item.trigger || "unknown");
         tdStatus.append(stBadge, trigDiv);
 
-        // Col 4: Agents, Tools & Live Verbose Logs
+        // Col 4: Pipeline Stages & ATIF v2.0 Trajectory Link (deep traces live in `agents-cli ui` / `harbor view`)
         const tdFlow = document.createElement("td");
         const stages = buildWorkflowStages(item);
         if (stages.length) {
-          const toolsByAgent = resolveToolsByAgent(item);
           const flow = document.createElement("div");
           flow.className = "agent-flow";
-          const inspector = document.createElement("div");
-          inspector.className = "stage-inspector";
-          inspector.hidden = true;
-
           stages.forEach((stage, idx) => {
-            const a = stage.agent;
             if (idx > 0) {
               const arrow = document.createElement("span");
-              let arrowCls = "flow-arrow";
-              if (stage.state === "running") arrowCls += " arrow-active";
-              else if (stage.state === "pending") arrowCls += " arrow-pending";
-              arrow.className = arrowCls;
+              arrow.className = "flow-arrow" + (stage.state === "running" ? " arrow-active" : stage.state === "pending" ? " arrow-pending" : "");
               arrow.textContent = "→";
               flow.appendChild(arrow);
             }
-
-            const node = document.createElement("button");
-            node.type = "button";
-            let nodeCls = "agent-node node-" + stage.state;
-            if (selectedStageByLease.get(leaseId) === a) nodeCls += " node-selected";
-            node.className = nodeCls;
-            node.dataset.stageAgent = a;
-            node.title = "Click to inspect " + (AGENT_META[a]?.label || a) + " logs & activity";
-
-            const headRow = document.createElement("div");
-            headRow.className = "node-head-row";
-
-            const meta = AGENT_META[a] || { label: a, cls: "a-router" };
+            const meta = AGENT_META[stage.agent] || { label: stage.agent, cls: "a-router" };
             const chip = document.createElement("span");
             chip.className = "agent-step " + meta.cls;
             const dot = document.createElement("span");
             dot.className = "step-dot";
-            chip.append(dot, document.createTextNode(meta.label));
-            headRow.appendChild(chip);
-
-            if (stage.state === "running") {
-              const liveBadge = document.createElement("span");
-              liveBadge.className = "node-live-badge";
-              liveBadge.textContent = "LIVE";
-              headRow.appendChild(liveBadge);
-            } else if (stage.state === "done") {
-              const icon = document.createElement("span");
-              icon.className = "node-state-icon state-done";
-              icon.textContent = "✓";
-              headRow.appendChild(icon);
-            } else if (stage.state === "failed") {
-              const icon = document.createElement("span");
-              icon.className = "node-state-icon state-failed";
-              icon.textContent = "!";
-              headRow.appendChild(icon);
-            } else if (stage.state === "pending") {
-              const icon = document.createElement("span");
-              icon.className = "node-state-icon state-pending";
-              icon.textContent = "○";
-              headRow.appendChild(icon);
-            }
-            node.appendChild(headRow);
-
-            if (stage.state === "running" && item.current_action) {
-              const actLine = document.createElement("div");
-              actLine.className = "node-live-action";
-              actLine.textContent = item.current_action;
-              actLine.title = item.current_action;
-              node.appendChild(actLine);
-            }
-
-            const agentTools = toolsByAgent[a] || [];
-            const activeTool = getActiveToolName(item, a);
-            if (agentTools.length) {
-              const toolList = document.createElement("div");
-              toolList.className = "node-tools";
-              for (const t of agentTools) {
-                const pill = document.createElement("span");
-                let cls = "tool-chip";
-                if (t === activeTool) cls += " tool-running";
-                else if (WRITE_TOOLS.has(t)) cls += " tool-write";
-                else if (GATE_TOOLS.has(t)) cls += " tool-gate";
-                pill.className = cls;
-                pill.textContent = t === activeTool ? "● " + t : t;
-                toolList.appendChild(pill);
-              }
-              node.appendChild(toolList);
-            }
-
-            node.addEventListener("click", () => {
-              const cur = selectedStageByLease.get(leaseId);
-              if (cur === a) {
-                selectedStageByLease.delete(leaseId);
-              } else {
-                selectedStageByLease.set(leaseId, a);
-              }
-              flow.querySelectorAll(".agent-node").forEach((n) => {
-                n.classList.toggle("node-selected", n.dataset.stageAgent === selectedStageByLease.get(leaseId));
-              });
-              renderStageInspector(inspector, item, leaseId, stages, toolsByAgent, flow);
-            });
-
-            flow.appendChild(node);
+            const suffix = stage.state === "running" ? " ●" : stage.state === "done" ? " ✓" : stage.state === "failed" ? " !" : "";
+            chip.append(dot, document.createTextNode(meta.label + suffix));
+            flow.appendChild(chip);
           });
-
           tdFlow.appendChild(flow);
-          const hint = document.createElement("div");
-          hint.className = "flow-hint";
-          hint.textContent = "Click any stage above to inspect its logs & activity";
-          tdFlow.appendChild(hint);
-
-          if (selectedStageByLease.has(leaseId)) {
-            renderStageInspector(inspector, item, leaseId, stages, toolsByAgent, flow);
-          }
-          tdFlow.appendChild(inspector);
-        } else if (st !== "IN_PROGRESS") {
-          const empty = document.createElement("span");
-          empty.style.color = "var(--subtle)";
-          empty.textContent = "-";
-          tdFlow.appendChild(empty);
         }
 
         if (st === "IN_PROGRESS") {
@@ -1830,50 +1445,51 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           const pulse = document.createElement("span");
           pulse.className = "pulse-dot";
           const curAgentMeta = item.current_agent ? (AGENT_META[item.current_agent]?.label || item.current_agent) : "Agent Factory";
-          const curAction = item.current_action || "Executing EGM pipeline...";
-          live.append(pulse, document.createTextNode(curAgentMeta + " · " + curAction));
+          live.append(pulse, document.createTextNode("Running: " + curAgentMeta));
           tdFlow.appendChild(live);
         }
 
-        const logs = item.live_logs || [];
-        const hasDetails = logs.length > 0 || Boolean(item.summary) || Boolean(item.error);
-        if (hasDetails) {
+        const metrics = item.atif_metrics || {};
+        if (item.trajectory_uri || metrics.total_steps) {
+          const bar = document.createElement("div");
+          bar.className = "atif-bar";
+          if (item.run_id && item.trajectory_uri) {
+            const dl = document.createElement("a");
+            dl.className = "atif-link";
+            dl.href = "/leases/" + encodeURIComponent(item.run_id) + "/trajectory";
+            dl.target = "_blank";
+            dl.rel = "noopener";
+            dl.textContent = "ATIF v2.0 JSON";
+            bar.appendChild(dl);
+          }
+          const statParts = [];
+          if (metrics.total_steps) statParts.push(metrics.total_steps + " steps");
+          if (metrics.total_actions) statParts.push(metrics.total_actions + " actions");
+          const totalTok = (metrics.prompt_tokens || 0) + (metrics.completion_tokens || 0);
+          if (totalTok > 0) statParts.push(totalTok.toLocaleString() + " tokens");
+          if (statParts.length) {
+            const span = document.createElement("span");
+            span.textContent = statParts.join(" · ") + " (inspect in agents-cli ui / harbor view)";
+            bar.appendChild(span);
+          }
+          tdFlow.appendChild(bar);
+        }
+
+        if (item.summary || item.error) {
           const drawer = document.createElement("details");
           drawer.className = "log-drawer";
-          if (st === "IN_PROGRESS" || expandedLogIds.has(leaseId)) {
-            drawer.open = true;
-          }
-          drawer.addEventListener("toggle", () => {
-            if (drawer.open) expandedLogIds.add(leaseId);
-            else expandedLogIds.delete(leaseId);
-          });
           const sum = document.createElement("summary");
-          const partsLabel = [];
-          if (logs.length) partsLabel.push(logs.length + " log event(s)");
-          if (item.summary) partsLabel.push("run summary");
-          if (item.error) partsLabel.push("error details");
-          sum.textContent = (st === "IN_PROGRESS" ? "Live Verbose Logs" : "Verbose Logs & Summary") + " (" + partsLabel.join(" · ") + ")";
+          sum.textContent = item.error ? "Error & Summary" : "Run Summary";
           drawer.appendChild(sum);
-
-          if (logs.length) {
-            const pre = document.createElement("pre");
-            pre.className = "live-log-box";
-            pre.dataset.scrollKey = "log:" + leaseId;
-            pre.textContent = logs.join("\\n");
-            drawer.appendChild(pre);
-          }
           if (item.error) {
-            const errPre = document.createElement("pre");
-            errPre.className = "live-log-box";
-            errPre.dataset.scrollKey = "err:" + leaseId;
-            errPre.style.color = "#fca5a5";
-            errPre.textContent = "ERROR: " + item.error;
-            drawer.appendChild(errPre);
+            const errBox = document.createElement("div");
+            errBox.className = "run-error-box";
+            errBox.textContent = "ERROR: " + item.error;
+            drawer.appendChild(errBox);
           }
           if (item.summary) {
             const sumBox = document.createElement("div");
             sumBox.className = "run-summary-box";
-            sumBox.dataset.scrollKey = "sum:" + leaseId;
             sumBox.textContent = item.summary;
             drawer.appendChild(sumBox);
           }
@@ -1883,17 +1499,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         tr.append(tdPurpose, tdTime, tdStatus, tdFlow);
         tbody.appendChild(tr);
       }
-
-      tbody.querySelectorAll("[data-scroll-key]").forEach((el) => {
-        const key = el.dataset.scrollKey;
-        const saved = savedScrolls.get(key);
-        if (!saved) return;
-        if ((key.startsWith("log:") || key.startsWith("stage:")) && saved.atBottom && hasLive) {
-          el.scrollTop = el.scrollHeight;
-        } else {
-          el.scrollTop = saved.top;
-        }
-      });
 
       return hasLive;
     }

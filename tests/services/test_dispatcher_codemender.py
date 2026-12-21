@@ -211,22 +211,64 @@ def test_build_next_brd_sample_increments_req_and_skips_built_features():
     assert sample1["title"] != sample0["title"]
 
 
-def test_parse_agent_engine_events_records_per_agent_tools():
+def test_stream_agent_engine_events_emits_atif_v2_with_subagents_and_blob_offload(tmp_path: Path):
+    import json
+
     dispatcher = _load_dispatcher_module()
+    big_payload = "x" * 20_000  # Exceeds 16 KiB ATIF v2.0 inline threshold
     raw = [
-        'data: {"author":"carbon_planner","content":{"parts":[{"function_call":{"name":"get_ssm_issue","args":{"repository":"app","issue_number":24}}}]}}',
-        'data: {"author":"carbon_planner","content":{"parts":[{"function_response":{"name":"get_ssm_issue","response":{"status":"ok"}}}]}}',
-        'data: {"author":"neon_coder","content":{"parts":[{"function_call":{"name":"push_agent_branch_commit","args":{"branch":"agent/24-priority","file_contents":{"a.py":"x"}}}}]}}',
-        'data: {"author":"helium_tester","content":{"parts":[{"function_call":{"name":"trigger_pr_verification"}}]}}',
+        'data: {"author":"carbon_planner","content":{"parts":[{"function_call":{"id":"c1","name":"get_ssm_issue","args":{"repository":"app","issue_number":24}}}]}}',
+        'data: {"author":"carbon_planner","content":{"parts":[{"function_response":{"id":"c1","name":"get_ssm_issue","response":{"status":"ok"}}}]}}',
+        'data: {"author":"neon_coder","content":{"parts":[{"function_call":{"id":"c2","name":"push_agent_branch_commit","args":{"branch":"agent/24-priority","file_contents":{"a.py":"' + big_payload + '"}}}}]}}',
+        'data: {"author":"neon_coder","content":{"parts":[{"function_response":{"id":"c2","name":"push_agent_branch_commit","response":{"error":"branch rejected"}}}]}}',
+        'data: {"author":"helium_tester","content":{"parts":[{"text":"Verified PR #24"}]},"usage_metadata":{"prompt_token_count":120,"candidates_token_count":45}}',
     ]
     progress_updates = []
-    parsed = dispatcher._stream_agent_engine_events(raw, on_progress=progress_updates.append)
+    blob_dir = tmp_path / "blobs"
+    parsed = dispatcher._stream_agent_engine_events(
+        raw,
+        on_progress=progress_updates.append,
+        run_id="run-atif-001",
+        user_prompt="Implement issue #24 with Bearer ya29.secret-abc",
+        blob_dir=blob_dir,
+    )
     assert parsed["agents_invoked"] == ["carbon_planner", "neon_coder", "helium_tester"]
-    assert parsed["agent_tools"] == {
-        "carbon_planner": ["get_ssm_issue"],
-        "neon_coder": ["push_agent_branch_commit"],
-        "helium_tester": ["trigger_pr_verification"],
-    }
     assert len(progress_updates) >= 4
-    assert any("get_ssm_issue(repository='app', issue_number='24')" in line for line in parsed["live_logs"])
-    assert any("file_contents=<1 file(s)>" in line for line in parsed["live_logs"])
+
+    traj = parsed["trajectory"]
+    assert traj["schema_version"] == "ATIF-v2.0"
+    assert traj["session_id"] == "run-atif-001"
+    assert traj["final_metrics"]["total_actions"] == 2
+    assert traj["final_metrics"]["failed_actions"] == 1
+    assert traj["final_metrics"]["prompt_tokens"] == 120
+    assert traj["final_metrics"]["completion_tokens"] == 45
+
+    sub_by_name = {s["agent"]["name"]: s for s in traj["subagent_trajectories"]}
+    assert set(sub_by_name) == {"carbon_planner", "neon_coder", "helium_tester"}
+    neon_action = sub_by_name["neon_coder"]["steps"][0]["action"]
+    assert neon_action["status"] == "error"
+    assert "blob_ref" in neon_action["arguments"]
+    sha = neon_action["arguments"]["blob_ref"]["sha256"]
+    assert (blob_dir / f"{sha}.json").exists()
+
+    # Verify trajectory persistence, HTTP endpoint, and ATIF -> ADK EvalSet ingestion.
+    dispatcher.ATIF_TRAJECTORY_DIR = tmp_path
+    uri = dispatcher.persist_trajectory("run-atif-001", traj, local_dir=tmp_path, gcs_bucket="")
+    assert Path(uri).exists()
+    resp = dispatcher.get_lease_trajectory("run-atif-001")
+    assert resp.status_code == 200
+    assert json.loads(resp.body.decode("utf-8"))["schema_version"] == "ATIF-v2.0"
+
+    from scripts.export_eval_regression import append_regression_from_atif
+
+    evalset = tmp_path / "regressions.evalset.json"
+    res = append_regression_from_atif(
+        evalset,
+        uri,
+        expected_response="Resolves #24 on agent/24-priority with passing Goldfish tests.",
+    )
+    assert res["status"] == "added"
+    saved = evalset.read_text(encoding="utf-8")
+    assert "neon_coder.push_agent_branch_commit" in saved
+    assert "[REDACTED]" in saved
+    assert "ya29.secret-abc" not in saved

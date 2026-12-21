@@ -1,4 +1,4 @@
-.PHONY: test eval eval-smoke eval-full web run
+.PHONY: test eval eval-smoke eval-full ui run validate-atif bench-harbor
 
 test:
 	pytest tests/tools tests/services
@@ -17,8 +17,17 @@ eval-full:
 		--parallelism 4 \
 		--print_detailed_results
 
-web:
-	AGY_ADC_AUTH=true adk web agents/factory
+ui:
+	AGY_ADC_AUTH=true agents-cli ui
 
 run:
 	AGY_ADC_AUTH=true adk run agents/factory
+
+validate-atif:
+	python -m harbor.utils.trajectory_validator $(TRAJECTORY)
+
+bench-harbor:
+	harbor run \
+		--agent-import-path evals.harbor.egm_agent:AgentFactoryEgmHarborAgent \
+		--dataset evals/harbor/tasks \
+		--n-concurrent 2
