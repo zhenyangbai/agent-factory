@@ -10,11 +10,14 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "ATIF-v2.0"
 INLINE_PREVIEW_BYTES = 16 * 1024  # 16 KiB inline preview per ATIF v2.0 spec
@@ -248,8 +251,12 @@ def persist_trajectory(
     local_dir: Path | None = None,
     gcs_bucket: str | None = None,
     auth_headers: dict[str, str] | None = None,
+    auth_headers_fn: Callable[[], dict[str, str]] | None = None,
 ) -> str:
-    """Persist ATIF v2.0 JSON locally (and optionally to GCS). Returns canonical URI/path."""
+    """Persist ATIF v2.0 JSON locally (and optionally to GCS with fresh-token retry).
+
+    Returns the canonical `gs://...` URI when GCS upload succeeds, or the local path otherwise.
+    """
     base_dir = local_dir or Path(os.getenv("ATIF_TRAJECTORY_DIR", "/tmp/atif-trajectories"))
     run_dir = base_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -264,16 +271,50 @@ def persist_trajectory(
             f"https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o"
             f"?uploadType=media&name={object_name}"
         )
-        try:
-            resp = requests.post(
-                upload_url,
-                headers={**(auth_headers or {}), "Content-Type": "application/json"},
-                data=serialized.encode("utf-8"),
-                timeout=20,
-            )
-            if resp.status_code < 300:
-                return f"gs://{bucket}/{object_name}"
-        except Exception:
-            pass
+        payload_bytes = serialized.encode("utf-8")
+
+        for attempt in range(2):
+            try:
+                hdrs = auth_headers_fn() if callable(auth_headers_fn) else (auth_headers or {})
+                resp = requests.post(
+                    upload_url,
+                    headers={**hdrs, "Content-Type": "application/json"},
+                    data=payload_bytes,
+                    timeout=60,
+                )
+                if resp.status_code < 300:
+                    # Best-effort upload of any offloaded >16 KiB SHA-256 blobs.
+                    blob_dir = run_dir / "blobs"
+                    if blob_dir.is_dir():
+                        for blob_file in blob_dir.glob("*.json"):
+                            b_obj = f"trajectories/{run_id}/blobs/{blob_file.name}"
+                            b_url = (
+                                f"https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o"
+                                f"?uploadType=media&name={b_obj}"
+                            )
+                            try:
+                                requests.post(
+                                    b_url,
+                                    headers={**hdrs, "Content-Type": "application/json"},
+                                    data=blob_file.read_bytes(),
+                                    timeout=60,
+                                )
+                            except Exception as exc:
+                                logger.warning("ATIF blob upload failed (%s): %s", b_obj, exc)
+                    return f"gs://{bucket}/{object_name}"
+                logger.warning(
+                    "ATIF GCS upload attempt %d failed for %s: HTTP %s %s",
+                    attempt + 1,
+                    run_id,
+                    resp.status_code,
+                    resp.text[:300],
+                )
+            except Exception as exc:
+                logger.warning(
+                    "ATIF GCS upload attempt %d raised for %s: %s",
+                    attempt + 1,
+                    run_id,
+                    exc,
+                )
 
     return str(local_path)

@@ -282,7 +282,7 @@ def _invoke_agent_engine(
         parsed["trajectory"],
         local_dir=ATIF_TRAJECTORY_DIR,
         gcs_bucket=ATIF_GCS_BUCKET,
-        auth_headers=headers,
+        auth_headers_fn=_adc_headers,
     )
     return {
         "status": "COMPLETED",

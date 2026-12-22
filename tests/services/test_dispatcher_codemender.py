@@ -272,3 +272,31 @@ def test_stream_agent_engine_events_emits_atif_v2_with_subagents_and_blob_offloa
     assert "neon_coder.push_agent_branch_commit" in saved
     assert "[REDACTED]" in saved
     assert "ya29.secret-abc" not in saved
+
+
+def test_persist_trajectory_retries_gcs_with_fresh_auth_headers(tmp_path: Path, monkeypatch):
+    from services.dispatcher import atif_recorder
+
+    tokens = iter(["expired-token", "fresh-token"])
+    seen_auth: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, text: str = ""):
+            self.status_code = status_code
+            self.text = text
+
+    def _fake_post(url, headers=None, data=None, timeout=None):
+        auth = (headers or {}).get("Authorization", "")
+        seen_auth.append(auth)
+        return _FakeResp(401, "expired") if "expired-token" in auth else _FakeResp(200, "{}")
+
+    monkeypatch.setattr(atif_recorder.requests, "post", _fake_post)
+    uri = atif_recorder.persist_trajectory(
+        "run-retry-001",
+        {"schema_version": "ATIF-v2.0", "steps": []},
+        local_dir=tmp_path,
+        gcs_bucket="zy-af-factory-prod-atif",
+        auth_headers_fn=lambda: {"Authorization": f"Bearer {next(tokens)}"},
+    )
+    assert uri == "gs://zy-af-factory-prod-atif/trajectories/run-retry-001/trajectory.json"
+    assert seen_auth == ["Bearer expired-token", "Bearer fresh-token"]
