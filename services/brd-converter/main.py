@@ -31,10 +31,40 @@ SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
 
 REQ_HEADER_RE = re.compile(r"^##\s+(REQ-\d{3,})\s*[:\-]\s*(.+)$", re.MULTILINE)
 DESCOPED_RE = re.compile(r"\[(DESCOPED|DEPRECATED)\]", re.IGNORECASE)
-TITLE_REQ_RE = re.compile(r"^(REQ-\d{3,})\b")
+TITLE_REQ_RE = re.compile(r"^(?:\[([a-z][a-z0-9-]{1,30})\]\s+)?(REQ-\d{3,})\b")
 BRD_META_RE = re.compile(r"<!--\s*brd-meta:([^>]+?)\s*-->")
+APP_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+RESERVED_APP_NAMES = frozenset(
+    {"api", "static", "health", "healthz", "readyz", "docs", "redoc", "openapi", "metrics", "admin"}
+)
+DEFAULT_APP_NAME = "task-board"
+STAGING_BASE_URL = os.getenv("APP_STAGING_BASE_URL", "https://zy-af-app-staging.cloud.run").rstrip("/")
+PROD_BASE_URL = os.getenv("APP_PROD_BASE_URL", "https://zy-af-app-prod.cloud.run").rstrip("/")
 SPEC_START_MARKER = "<!-- brd-spec:start -->"
 SPEC_END_MARKER = "<!-- brd-spec:end -->"
+
+
+def normalize_app_name(app_name: str | None) -> str | None:
+    """Validate and normalize an optional app slug (kebab-case) for subpath routing."""
+    if app_name is None:
+        return None
+    slug = app_name.strip().lower()
+    if not slug:
+        return None
+    if not APP_NAME_RE.match(slug) or "--" in slug or slug.endswith("-"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Invalid app_name '{app_name}': must be 2-31 lowercase letters, digits, or hyphens, "
+                "starting with a letter and not ending with a hyphen (e.g., 'expense-tracker')."
+            ),
+        )
+    if slug in RESERVED_APP_NAMES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"app_name '{slug}' is reserved; choose a different app slug.",
+        )
+    return slug
 
 
 class ConvertRequest(BaseModel):
@@ -47,6 +77,15 @@ class ConvertRequest(BaseModel):
     approval_state: str = Field(..., description="Native Google Docs Approvals API status")
     approver_email: str = Field(..., min_length=3)
     markdown_body: str = Field(..., min_length=1)
+    app_name: str | None = Field(
+        default=None,
+        description="Target app slug served at https://zy-af-app-staging.cloud.run/<app_name>",
+    )
+    app_mode: str = Field(
+        default="update",
+        pattern="^(create|update)$",
+        description="Whether this BRD creates a new app or updates an existing app",
+    )
     dry_run: bool = False
 
 
@@ -90,10 +129,13 @@ def format_brd_meta(
     req_id: str,
     req_hash: str,
     descoped: bool,
+    app_name: str | None = None,
+    app_mode: str = "update",
 ) -> str:
+    app_part = f";app={app_name};mode={app_mode}" if app_name else ""
     return (
         f"<!-- brd-meta:doc_id={doc_id};rev={doc_revision_id};req_id={req_id};"
-        f"hash={req_hash};descoped={str(descoped).lower()} -->"
+        f"hash={req_hash};descoped={str(descoped).lower()}{app_part} -->"
     )
 
 
@@ -134,10 +176,17 @@ def build_unified_diff(old_body: str, new_body: str, req_id: str, old_rev: str, 
     return "\n".join(diff_lines)
 
 
+def _format_issue_title(raw_title: str, app_name: str | None) -> str:
+    if app_name:
+        return f"[{app_name}] {raw_title}"
+    return raw_title
+
+
 def render_issue_body(
     *,
     req: ConvertRequest,
     block: dict[str, Any],
+    app_name: str | None = None,
     banner: str | None = None,
     supersedes_issue: str | None = None,
     diff_text: str | None = None,
@@ -149,6 +198,15 @@ def render_issue_body(
         f"Source BRD: `{req.doc_id}` · Revision: `{req.doc_revision_id}` "
         f"(Approved by `{req.approver_email}`)"
     )
+    if app_name:
+        app_pkg = app_name.replace("-", "_")
+        action_label = "Create New App" if req.app_mode == "create" else "Update Existing App"
+        parts.append(
+            f"**Target App:** `{app_name}` ({action_label})  \n"
+            f"- **Staging URL:** `{STAGING_BASE_URL}/{app_name}`  \n"
+            f"- **Prod URL:** `{PROD_BASE_URL}/{app_name}`  \n"
+            f"- **Package Path:** `src/apps/{app_pkg}/` · **Tests:** `tests/test_{app_pkg}.py`"
+        )
     if supersedes_issue:
         parts.append(f"Supersedes / updates closed issue: `{supersedes_issue}`")
     parts.append(f"{SPEC_START_MARKER}\n{block['body']}\n{SPEC_END_MARKER}")
@@ -164,27 +222,40 @@ def render_issue_body(
             req_id=block["req_id"],
             req_hash=block["hash"],
             descoped=block["descoped"],
+            app_name=app_name,
+            app_mode=req.app_mode,
         )
     )
     return "\n\n".join(parts)
 
 
-def build_git_snapshot(req: ConvertRequest, blocks: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build a deterministic markdown snapshot for committing to docs/brd/<doc_id>.md."""
+def build_git_snapshot(
+    req: ConvertRequest, blocks: list[dict[str, Any]], app_name: str | None = None
+) -> dict[str, Any]:
+    """Build a deterministic markdown snapshot for committing to docs/brd/[<app_name>/]<doc_id>.md."""
     safe_doc_id = re.sub(r"[^a-zA-Z0-9._-]+", "-", req.doc_id.strip()).strip("-") or "brd"
     req_ids = ", ".join(b["req_id"] for b in blocks)
+    app_header = (
+        f"app_name: {app_name}\n"
+        f"app_mode: {req.app_mode}\n"
+        f"staging_url: {STAGING_BASE_URL}/{app_name}\n"
+        if app_name
+        else ""
+    )
     snapshot_md = (
         "---\n"
         f"doc_id: {req.doc_id}\n"
         f"doc_revision_id: {req.doc_revision_id}\n"
         f"approval_state: {req.approval_state.upper()}\n"
         f"approver_email: {req.approver_email}\n"
+        f"{app_header}"
         f"requirements: [{req_ids}]\n"
         "---\n\n"
         f"{req.markdown_body.strip()}\n"
     )
+    path = f"docs/brd/{app_name}/{safe_doc_id}.md" if app_name else f"docs/brd/{safe_doc_id}.md"
     return {
-        "path": f"docs/brd/{safe_doc_id}.md",
+        "path": path,
         "doc_revision_id": req.doc_revision_id,
         "content_sha256": hashlib.sha256(snapshot_md.encode("utf-8")).hexdigest(),
         "markdown": snapshot_md,
@@ -205,17 +276,23 @@ def _select_latest_issue(issues: list[dict[str, Any]]) -> dict[str, Any]:
     return sorted(pool, key=_issue_sort_key)[-1]
 
 
-def _index_existing_issues(issues: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    indexed: dict[str, list[dict[str, Any]]] = {}
+def _index_existing_issues(
+    issues: list[dict[str, Any]],
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """Index issues by (app_name, req_id) so independent apps never collide on REQ-NNN."""
+    indexed: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for item in issues:
         meta = parse_brd_meta(item.get("body", ""))
         req_id = meta.get("req_id")
-        if not req_id:
-            m = TITLE_REQ_RE.match(item.get("title", ""))
-            if m:
-                req_id = m.group(1)
+        issue_app = (meta.get("app") or "").strip().lower()
+        m = TITLE_REQ_RE.match(item.get("title", ""))
+        if m:
+            if not issue_app and m.group(1):
+                issue_app = m.group(1).strip().lower()
+            if not req_id:
+                req_id = m.group(2)
         if req_id:
-            indexed.setdefault(req_id, []).append(item)
+            indexed.setdefault((issue_app or DEFAULT_APP_NAME, req_id), []).append(item)
     return indexed
 
 
@@ -265,14 +342,17 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
             detail="BRD must have native Google Docs approval_state == APPROVED",
         )
 
+    app_name = normalize_app_name(req.app_name)
+    effective_app = app_name or DEFAULT_APP_NAME
+
     blocks = parse_req_blocks(req.markdown_body)
     if not blocks:
         raise HTTPException(status_code=400, detail="No REQ-NNN blocks found in BRD")
 
-    snapshot = build_git_snapshot(req, blocks)
+    snapshot = build_git_snapshot(req, blocks, app_name=app_name)
 
     if req.dry_run:
-        return {
+        resp_body: dict[str, Any] = {
             "doc_id": req.doc_id,
             "doc_revision_id": req.doc_revision_id,
             "approved_by": req.approver_email,
@@ -287,6 +367,11 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
                 "content_sha256": snapshot["content_sha256"],
             },
         }
+        if app_name:
+            resp_body["app_name"] = app_name
+            resp_body["app_mode"] = req.app_mode
+            resp_body["staging_url"] = f"{STAGING_BASE_URL}/{app_name}"
+        return resp_body
 
     api_root = f"https://{SSM_API_HOST}/v1"
     issues_url = (
@@ -302,7 +387,7 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
 
         for block in blocks:
             req_id = block["req_id"]
-            existing_list = existing_by_req.get(req_id, [])
+            existing_list = existing_by_req.get((effective_app, req_id), [])
 
             # Case A: Brand new requirement
             if not existing_list:
@@ -313,8 +398,8 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
                     continue
 
                 payload = {
-                    "title": block["title"],
-                    "body": render_issue_body(req=req, block=block),
+                    "title": _format_issue_title(block["title"], app_name),
+                    "body": render_issue_body(req=req, block=block, app_name=app_name),
                 }
                 resp = await client.post(issues_url, headers=headers, json=payload)
                 if resp.status_code >= 300:
@@ -364,8 +449,10 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
                     f"Closed before merge by `{req.approver_email}`."
                 )
                 patch_payload: dict[str, Any] = {
-                    "title": block["title"],
-                    "body": render_issue_body(req=req, block=block, banner=descope_banner),
+                    "title": _format_issue_title(block["title"], app_name),
+                    "body": render_issue_body(
+                        req=req, block=block, app_name=app_name, banner=descope_banner
+                    ),
                 }
                 if latest.get("etag"):
                     patch_payload["etag"] = latest["etag"]
@@ -419,8 +506,10 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
                     "Human review required before applying or re-applying `agent-ready` (Gate 2)."
                 )
                 patch_payload: dict[str, Any] = {
-                    "title": block["title"],
-                    "body": render_issue_body(req=req, block=block, banner=banner),
+                    "title": _format_issue_title(block["title"], app_name),
+                    "body": render_issue_body(
+                        req=req, block=block, app_name=app_name, banner=banner
+                    ),
                 }
                 if latest.get("etag"):
                     patch_payload["etag"] = latest["etag"]
@@ -467,7 +556,9 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
 
             # Case E: Existing issue is CLOSED -> never mutate/reopen; open a Change/Removal Request
             if block["descoped"]:
-                cr_title = f"{req_id} [REMOVE rev {req.doc_revision_id}]: {block['summary']}"
+                cr_title = _format_issue_title(
+                    f"{req_id} [REMOVE rev {req.doc_revision_id}]: {block['summary']}", app_name
+                )
                 action_name = "created_removal_request"
                 banner = (
                     f"> **REMOVAL REQUEST (BRD rev `{req.doc_revision_id}`):** "
@@ -475,7 +566,9 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
                     "Remove/revert via normal PR + CI + Gate 3."
                 )
             else:
-                cr_title = f"{req_id} (rev {req.doc_revision_id}): {block['summary']}"
+                cr_title = _format_issue_title(
+                    f"{req_id} (rev {req.doc_revision_id}): {block['summary']}", app_name
+                )
                 action_name = "created_change_request"
                 banner = (
                     f"> **CHANGE REQUEST (`{prev_rev}` → `{req.doc_revision_id}`):** "
@@ -487,6 +580,7 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
                 "body": render_issue_body(
                     req=req,
                     block=block,
+                    app_name=app_name,
                     banner=banner,
                     supersedes_issue=issue_name,
                     diff_text=diff_text,
@@ -513,17 +607,27 @@ async def convert_brd(req: ConvertRequest) -> dict[str, Any]:
                     }
                 )
 
-    return {
+    response_data: dict[str, Any] = {
         "doc_id": req.doc_id,
         "doc_revision_id": req.doc_revision_id,
         "approved_by": req.approver_email,
         "results": results,
         "git_snapshot": snapshot,
     }
+    if app_name:
+        response_data["app_name"] = app_name
+        response_data["app_mode"] = req.app_mode
+        response_data["staging_url"] = f"{STAGING_BASE_URL}/{app_name}"
+    return response_data
 
 
 class ConvertGDocRequest(BaseModel):
     doc_id: str = Field(..., min_length=5, description="Google Docs file ID (from docs.google.com/document/d/<ID>)")
+    app_name: str | None = Field(
+        default=None,
+        description="Target app slug served at https://zy-af-app-staging.cloud.run/<app_name>",
+    )
+    app_mode: str = Field(default="update", pattern="^(create|update)$")
     dry_run: bool = False
 
 
@@ -598,6 +702,8 @@ async def convert_google_doc(req: ConvertGDocRequest) -> dict[str, Any]:
             approval_state="APPROVED",
             approver_email=approver_email,
             markdown_body=markdown_body,
+            app_name=req.app_name,
+            app_mode=req.app_mode,
             dry_run=req.dry_run,
         )
     )

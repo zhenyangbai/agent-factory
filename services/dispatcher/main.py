@@ -34,6 +34,13 @@ SSM_PROJECT = os.getenv("SSM_PROJECT", "zy-af-source-ci")
 SSM_REGION = os.getenv("SSM_REGION", "us-central1")
 SSM_API_HOST = os.getenv("SSM_API_HOST", "securesourcemanager.googleapis.com")
 BRD_CONVERTER_URL = os.getenv("BRD_CONVERTER_URL", "https://brd-converter-2og4mixpkq-uc.a.run.app").rstrip("/")
+APP_STAGING_BASE_URL = os.getenv("APP_STAGING_BASE_URL", "https://zy-af-app-staging.cloud.run").rstrip("/")
+APP_PROD_BASE_URL = os.getenv("APP_PROD_BASE_URL", "https://zy-af-app-prod.cloud.run").rstrip("/")
+DEFAULT_APP_NAME = "task-board"
+APP_NAME_RE = __import__("re").compile(r"^[a-z][a-z0-9-]{1,30}$")
+RESERVED_APP_NAMES = frozenset(
+    {"api", "static", "health", "healthz", "readyz", "docs", "redoc", "openapi", "metrics", "admin"}
+)
 ATIF_TRAJECTORY_DIR = Path(os.getenv("ATIF_TRAJECTORY_DIR", "/tmp/atif-trajectories"))
 ATIF_GCS_BUCKET = os.getenv("ATIF_GCS_BUCKET", "").strip()
 ALLOWED_REPOS = {
@@ -80,12 +87,35 @@ class CodeMenderRequest(BaseModel):
     dry_run: bool = False
 
 
+def normalize_app_name(app_name: str | None) -> str:
+    """Validate and normalize a kebab-case app slug for https://zy-af-app-staging.cloud.run/<app_name>."""
+    slug = (app_name or "").strip().lower()
+    if not slug:
+        return DEFAULT_APP_NAME
+    if not APP_NAME_RE.match(slug) or "--" in slug or slug.endswith("-"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Invalid app_name '{app_name}': use 2-31 lowercase letters, digits, or hyphens, "
+                "starting with a letter and not ending with a hyphen (e.g., 'expense-tracker')."
+            ),
+        )
+    if slug in RESERVED_APP_NAMES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"app_name '{slug}' is reserved; choose a different app slug.",
+        )
+    return slug
+
+
 class BrdIntakeRequest(BaseModel):
     doc_id: str = Field(..., min_length=1)
     doc_revision_id: str = Field(default="v1", min_length=1)
     approver_email: str = Field(default="admin@zhenyangbai.altostrat.com", min_length=3)
     approval_confirmed: bool = False
     markdown_body: str = Field(..., min_length=1)
+    app_name: str = Field(default=DEFAULT_APP_NAME, min_length=1)
+    app_mode: str = Field(default="update", pattern="^(create|update)$")
     dry_run: bool = False
 
 
@@ -822,6 +852,103 @@ def get_sdlc_metrics(repository: str = "app") -> dict[str, Any]:
     }
 
 
+def _slug_to_display_name(slug: str) -> str:
+    if slug == DEFAULT_APP_NAME:
+        return "Team Task Board"
+    return " ".join(part.capitalize() for part in slug.split("-") if part)
+
+
+def _extract_issue_app_name(issue: dict[str, Any]) -> str:
+    import re
+
+    body = str(issue.get("body") or "")
+    meta_match = re.search(r"<!--\s*brd-meta:([^>]+?)\s*-->", body)
+    if meta_match:
+        for pair in meta_match.group(1).split(";"):
+            if "=" in pair:
+                k, v = pair.split("=", 1)
+                if k.strip() == "app" and v.strip():
+                    return v.strip().lower()
+    title = str(issue.get("title") or "")
+    t_match = re.match(r"^\[([a-z][a-z0-9-]{1,30})\]\s+", title)
+    if t_match:
+        return t_match.group(1).lower()
+    return DEFAULT_APP_NAME
+
+
+def discover_apps(
+    *,
+    live_apps: list[dict[str, Any]] | None = None,
+    ssm_issues: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Merge discovered apps from live staging /api/apps, SSM issues, and the default app."""
+    apps_by_slug: dict[str, dict[str, Any]] = {
+        DEFAULT_APP_NAME: {
+            "slug": DEFAULT_APP_NAME,
+            "name": "Team Task Board",
+            "description": "Organize and track team work across stages",
+            "staging_url": f"{APP_STAGING_BASE_URL}/{DEFAULT_APP_NAME}",
+            "prod_url": f"{APP_PROD_BASE_URL}/{DEFAULT_APP_NAME}",
+        }
+    }
+    for item in live_apps or []:
+        slug = str(item.get("slug") or "").strip().lower()
+        if slug and APP_NAME_RE.match(slug) and slug not in RESERVED_APP_NAMES:
+            apps_by_slug[slug] = {
+                "slug": slug,
+                "name": str(item.get("name") or _slug_to_display_name(slug)),
+                "description": str(item.get("description") or ""),
+                "staging_url": f"{APP_STAGING_BASE_URL}/{slug}",
+                "prod_url": f"{APP_PROD_BASE_URL}/{slug}",
+            }
+    for issue in ssm_issues or []:
+        slug = _extract_issue_app_name(issue)
+        if slug and APP_NAME_RE.match(slug) and slug not in RESERVED_APP_NAMES and slug not in apps_by_slug:
+            apps_by_slug[slug] = {
+                "slug": slug,
+                "name": _slug_to_display_name(slug),
+                "description": "Tracked in Secure Source Manager issues",
+                "staging_url": f"{APP_STAGING_BASE_URL}/{slug}",
+                "prod_url": f"{APP_PROD_BASE_URL}/{slug}",
+            }
+    return sorted(apps_by_slug.values(), key=lambda a: (a["slug"] != DEFAULT_APP_NAME, a["slug"]))
+
+
+@app.get("/apps")
+def list_apps(repository: str = "app") -> dict[str, Any]:
+    """List existing apps hosted under https://zy-af-app-staging.cloud.run/<app_name>."""
+    if repository not in ALLOWED_REPOS:
+        raise HTTPException(status_code=400, detail=f"Repository '{repository}' is not allowed")
+
+    live_apps: list[dict[str, Any]] = []
+    try:
+        resp = requests.get(f"{APP_STAGING_BASE_URL}/api/apps", timeout=4)
+        if resp.status_code < 300:
+            payload = resp.json()
+            if isinstance(payload, dict) and isinstance(payload.get("apps"), list):
+                live_apps = payload["apps"]
+    except Exception:
+        live_apps = []
+
+    ssm_issues: list[dict[str, Any]] = []
+    ssm_url = (
+        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+        f"/repositories/{repository}/issues"
+    )
+    try:
+        iss_resp = requests.get(ssm_url, headers=_adc_headers(), timeout=10)
+        if iss_resp.status_code < 300:
+            ssm_issues = iss_resp.json().get("issues", [])
+    except Exception:
+        ssm_issues = []
+
+    return {
+        "staging_base_url": APP_STAGING_BASE_URL,
+        "prod_base_url": APP_PROD_BASE_URL,
+        "apps": discover_apps(live_apps=live_apps, ssm_issues=ssm_issues),
+    }
+
+
 @app.post("/brd-intake")
 def brd_intake_proxy(req: BrdIntakeRequest) -> dict[str, Any]:
     """IAP-authenticated Control Tower endpoint to upload a BRD and invoke brd-converter."""
@@ -839,6 +966,8 @@ def brd_intake_proxy(req: BrdIntakeRequest) -> dict[str, Any]:
             detail="BRD must contain at least one `## REQ-NNN: <title>` section.",
         )
 
+    app_name = normalize_app_name(req.app_name)
+
     try:
         auth_req = google.auth.transport.requests.Request()
         id_token = google.oauth2.id_token.fetch_id_token(auth_req, BRD_CONVERTER_URL)
@@ -851,6 +980,8 @@ def brd_intake_proxy(req: BrdIntakeRequest) -> dict[str, Any]:
                 "approval_state": "APPROVED",
                 "approver_email": req.approver_email.strip().lower(),
                 "markdown_body": req.markdown_body,
+                "app_name": app_name,
+                "app_mode": req.app_mode,
                 "dry_run": req.dry_run,
             },
             timeout=30,
@@ -881,7 +1012,13 @@ def brd_intake_proxy(req: BrdIntakeRequest) -> dict[str, Any]:
         except Exception:
             open_issues = []
 
-    return {**data, "open_issues": open_issues[:10]}
+    return {
+        **data,
+        "app_name": app_name,
+        "app_mode": req.app_mode,
+        "staging_url": f"{APP_STAGING_BASE_URL}/{app_name}",
+        "open_issues": open_issues[:10],
+    }
 
 
 INCREMENTAL_FEATURE_CATALOG: list[dict[str, Any]] = [
@@ -1028,13 +1165,116 @@ INCREMENTAL_FEATURE_CATALOG: list[dict[str, Any]] = [
 ]
 
 
-def build_next_brd_sample(existing_issues: list[dict[str, Any]], offset: int = 0) -> dict[str, Any]:
-    """Generate the next incremental REQ-NNN BRD based on existing SSM issues."""
+NEW_APP_SAMPLE_CATALOG: list[dict[str, Any]] = [
+    {
+        "slug": "expense-tracker",
+        "name": "Team Expense Tracker",
+        "title": "Create Team Expense Tracker Web App",
+        "requirement": (
+            "Build a lightweight web app for logging team expenses with amount, category "
+            "(`travel`, `software`, `meals`, `other`), description, and running category totals."
+        ),
+        "criteria": [
+            "Mounted at `/expense-tracker` with JSON API under `/expense-tracker/api/expenses` (GET, POST, DELETE).",
+            "Registered in `src/apps/expense_tracker/` so `/` App Directory and `GET /api/apps` list it automatically.",
+            "UI displays an Add Expense form, expense table, and live total spend summary without breaking existing apps.",
+            "Unit tests in `tests/test_expense_tracker.py` verify CRUD endpoints, validation (422), and HTML shell.",
+        ],
+    },
+    {
+        "slug": "release-checklist",
+        "name": "Release Readiness Checklist",
+        "title": "Create Release Readiness Checklist Web App",
+        "requirement": (
+            "Build a web app where engineering teams track pre-release checklist items per release "
+            "version with pass/pending toggles and a readiness percentage bar."
+        ),
+        "criteria": [
+            "Mounted at `/release-checklist` with JSON API under `/release-checklist/api/items` (GET, POST, PATCH, DELETE).",
+            "Registered in `src/apps/release_checklist/` so `/` App Directory and `GET /api/apps` list it automatically.",
+            "UI shows live completion progress and lets users add, toggle, and remove checklist items.",
+            "Unit tests in `tests/test_release_checklist.py` verify endpoints, progress counts, and HTML rendering.",
+        ],
+    },
+    {
+        "slug": "meeting-notes",
+        "name": "Team Meeting Notes",
+        "title": "Create Team Meeting Notes Web App",
+        "requirement": (
+            "Build a clean web app to capture meeting summaries, action items, and attendees "
+            "with instant keyword search."
+        ),
+        "criteria": [
+            "Mounted at `/meeting-notes` with JSON API under `/meeting-notes/api/notes` (GET, POST, DELETE).",
+            "Registered in `src/apps/meeting_notes/` so `/` App Directory and `GET /api/apps` list it automatically.",
+            "UI supports creating notes with title, attendees, and body, plus live search filtering.",
+            "Unit tests in `tests/test_meeting_notes.py` verify CRUD operations, search filtering, and HTML shell.",
+        ],
+    },
+]
+
+
+def build_next_brd_sample(
+    existing_issues: list[dict[str, Any]],
+    offset: int = 0,
+    app_name: str | None = None,
+    app_mode: str = "update",
+) -> dict[str, Any]:
+    """Generate the next incremental REQ-NNN BRD (update) or starter REQ-001 BRD (create)."""
     import re
 
-    max_req = 4
+    if app_mode == "create":
+        chosen = NEW_APP_SAMPLE_CATALOG[offset % len(NEW_APP_SAMPLE_CATALOG)]
+        target_slug = (app_name or "").strip().lower() or chosen["slug"]
+        display_name = _slug_to_display_name(target_slug) if app_name else chosen["name"]
+        pkg = target_slug.replace("-", "_")
+        req_id = "REQ-001"
+        doc_id = f"BRD-{target_slug.upper()}-001"
+        if app_name and target_slug != chosen["slug"]:
+            title = f"Create {display_name} Web App"
+            requirement = (
+                f"Build a new self-contained `{display_name}` web application hosted at "
+                f"`{APP_STAGING_BASE_URL}/{target_slug}`."
+            )
+            criteria = [
+                f"Mounted at `/{target_slug}` with JSON API under `/{target_slug}/api/...` and clean responsive UI.",
+                f"Implemented in `src/apps/{pkg}/` exporting `APP_META` and `router` so `/` and `/api/apps` list it automatically.",
+                "Preserves `/readyz`, `/healthz`, `/` App Directory, and all existing apps without regression.",
+                f"Unit tests in `tests/test_{pkg}.py` verify HTML rendering, API CRUD/validation, and `/api/apps` registration.",
+            ]
+        else:
+            title = chosen["title"]
+            requirement = chosen["requirement"]
+            criteria = chosen["criteria"]
+
+        criteria_lines = "\n".join(f"- {c}" for c in criteria)
+        markdown_body = (
+            f"# Business Requirements Document (BRD): New App — {display_name}\n\n"
+            f"- **App Name:** `{target_slug}`\n"
+            f"- **Staging URL:** `{APP_STAGING_BASE_URL}/{target_slug}`\n\n"
+            f"## {req_id}: {title}\n\n"
+            f"### Business Requirement\n"
+            f"{requirement}\n\n"
+            f"### Acceptance Criteria\n"
+            f"{criteria_lines}\n"
+        )
+        return {
+            "app_name": target_slug,
+            "app_mode": "create",
+            "req_id": req_id,
+            "doc_id": doc_id,
+            "doc_revision_id": "v1",
+            "title": title,
+            "remaining_catalog_count": len(NEW_APP_SAMPLE_CATALOG),
+            "markdown_body": markdown_body,
+        }
+
+    target_app = (app_name or "").strip().lower() or DEFAULT_APP_NAME
+    app_issues = [item for item in existing_issues if _extract_issue_app_name(item) == target_app]
+
+    max_req = 4 if target_app == DEFAULT_APP_NAME else 0
     existing_text_parts: list[str] = []
-    for item in existing_issues:
+    for item in app_issues:
         title = str(item.get("title") or "")
         body = str(item.get("body") or "")
         existing_text_parts.append(title.lower())
@@ -1053,10 +1293,13 @@ def build_next_brd_sample(existing_issues: list[dict[str, Any]], offset: int = 0
     chosen = pool[offset % len(pool)]
 
     req_id = f"REQ-{next_num:03d}"
-    doc_id = f"BRD-WEBAPP-{next_num:03d}"
+    doc_id = f"BRD-{target_app.upper()}-{next_num:03d}" if app_name else f"BRD-WEBAPP-{next_num:03d}"
+    display_name = _slug_to_display_name(target_app)
     criteria_lines = "\n".join(f"- {c}" for c in chosen["criteria"])
     markdown_body = (
-        f"# Business Requirements Document (BRD): Team Task Board Incremental Feature\n\n"
+        f"# Business Requirements Document (BRD): {display_name} Incremental Feature\n\n"
+        f"- **App Name:** `{target_app}`\n"
+        f"- **Staging URL:** `{APP_STAGING_BASE_URL}/{target_app}`\n\n"
         f"## {req_id}: {chosen['title']}\n\n"
         f"### Business Requirement\n"
         f"{chosen['requirement']}\n\n"
@@ -1064,6 +1307,8 @@ def build_next_brd_sample(existing_issues: list[dict[str, Any]], offset: int = 0
         f"{criteria_lines}\n"
     )
     return {
+        "app_name": target_app,
+        "app_mode": "update",
         "req_id": req_id,
         "doc_id": doc_id,
         "doc_revision_id": "v1",
@@ -1074,24 +1319,39 @@ def build_next_brd_sample(existing_issues: list[dict[str, Any]], offset: int = 0
 
 
 @app.get("/next-brd-sample")
-def get_next_brd_sample(repository: str = "app", offset: int = 0) -> dict[str, Any]:
-    """Dynamically synthesize the next incremental REQ-NNN BRD from live SSM issue history."""
+def get_next_brd_sample(
+    repository: str = "app",
+    offset: int = 0,
+    app_name: str | None = None,
+    app_mode: str = "update",
+) -> dict[str, Any]:
+    """Dynamically synthesize the next incremental REQ-NNN BRD or starter New App BRD."""
     if repository not in ALLOWED_REPOS:
         raise HTTPException(status_code=400, detail=f"Repository '{repository}' is not allowed")
+    if app_mode not in {"create", "update"}:
+        raise HTTPException(status_code=400, detail="app_mode must be 'create' or 'update'")
+
+    normalized_app = normalize_app_name(app_name) if (app_name and app_name.strip()) else None
 
     issues: list[dict[str, Any]] = []
-    ssm_url = (
-        f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
-        f"/repositories/{repository}/issues"
-    )
-    try:
-        resp = requests.get(ssm_url, headers=_adc_headers(), timeout=15)
-        if resp.status_code < 300:
-            issues = resp.json().get("issues", [])
-    except Exception:
-        issues = []
+    if app_mode == "update":
+        ssm_url = (
+            f"https://{SSM_API_HOST}/v1/projects/{SSM_PROJECT}/locations/{SSM_REGION}"
+            f"/repositories/{repository}/issues"
+        )
+        try:
+            resp = requests.get(ssm_url, headers=_adc_headers(), timeout=15)
+            if resp.status_code < 300:
+                issues = resp.json().get("issues", [])
+        except Exception:
+            issues = []
 
     return {
         "repository": repository,
-        **build_next_brd_sample(issues, offset=max(0, int(offset))),
+        **build_next_brd_sample(
+            issues,
+            offset=max(0, int(offset)),
+            app_name=normalized_app,
+            app_mode=app_mode,
+        ),
     }

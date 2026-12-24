@@ -972,8 +972,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <button id="load-sample-btn" type="button">Generate Next Feature BRD</button>
             </div>
           </div>
+          <div class="form-row" style="align-items:center;">
+            <select id="brd-app-select" aria-label="Target App" style="min-width:210px;">
+              <option value="task-board">task-board (Team Task Board)</option>
+              <option value="__new__">+ Create New App...</option>
+            </select>
+            <input id="brd-new-app-name" type="text" placeholder="new-app-name (e.g., expense-tracker)" hidden style="min-width:220px;" />
+            <a id="brd-app-url-preview" class="mono-pill" href="https://zy-af-app-staging.cloud.run/task-board" target="_blank" rel="noopener" style="font-size:0.76rem;text-decoration:none;">
+              https://zy-af-app-staging.cloud.run/task-board ↗
+            </a>
+          </div>
           <div class="form-row">
-            <input id="brd-doc-id" type="text" value="BRD-DEMO-UI" placeholder="Document ID (e.g., BRD-WEBAPP-006)" />
+            <input id="brd-doc-id" type="text" value="BRD-DEMO-UI" placeholder="Document ID (e.g., BRD-TASK-BOARD-006)" />
             <input id="brd-rev-id" type="text" value="v1" placeholder="Revision (e.g., v1)" style="max-width:110px;" />
             <input id="brd-approver" type="email" value="admin@zhenyangbai.altostrat.com" placeholder="Approver Email" />
           </div>
@@ -1891,26 +1901,116 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
 
     let sampleOffset = 0;
+    let stagingBaseUrl = "https://zy-af-app-staging.cloud.run";
+
+    function sanitizeAppSlug(raw) {
+      return String(raw || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/-{2,}/g, "-")
+        .replace(/^-+|-+$/g, "");
+    }
+
+    function getSelectedAppConfig() {
+      const sel = document.getElementById("brd-app-select");
+      const newInput = document.getElementById("brd-new-app-name");
+      if (sel && sel.value === "__new__") {
+        return {
+          appMode: "create",
+          appName: sanitizeAppSlug(newInput ? newInput.value : ""),
+        };
+      }
+      return {
+        appMode: "update",
+        appName: (sel && sel.value) ? sel.value : "task-board",
+      };
+    }
+
+    function updateAppSelectorUI() {
+      const sel = document.getElementById("brd-app-select");
+      const newInput = document.getElementById("brd-new-app-name");
+      const urlPreview = document.getElementById("brd-app-url-preview");
+      const sampleBtn = document.getElementById("load-sample-btn");
+      if (!sel || !newInput || !urlPreview) return;
+
+      const isNew = sel.value === "__new__";
+      newInput.hidden = !isNew;
+      const slug = isNew ? (sanitizeAppSlug(newInput.value) || "<app_name>") : sel.value;
+      const targetUrl = stagingBaseUrl + "/" + slug;
+      urlPreview.textContent = targetUrl + (isNew ? " (new)" : " ↗");
+      urlPreview.href = isNew ? "#" : targetUrl;
+      if (sampleBtn) {
+        sampleBtn.textContent = isNew ? "Generate New App BRD" : "Generate Next Feature BRD";
+      }
+    }
+
+    async function loadAppsDropdown() {
+      const sel = document.getElementById("brd-app-select");
+      if (!sel) return;
+      const prevValue = sel.value;
+      try {
+        const res = await fetch("/apps?repository=" + encodeURIComponent(TARGET_REPO));
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.staging_base_url) stagingBaseUrl = data.staging_base_url.replace(/\\/+$/, "");
+        const apps = Array.isArray(data.apps) ? data.apps : [];
+        sel.replaceChildren();
+        for (const app of apps) {
+          const opt = document.createElement("option");
+          opt.value = app.slug;
+          opt.textContent = app.slug + (app.name && app.name.toLowerCase() !== app.slug ? " (" + app.name + ")" : "");
+          sel.appendChild(opt);
+        }
+        const createOpt = document.createElement("option");
+        createOpt.value = "__new__";
+        createOpt.textContent = "+ Create New App...";
+        sel.appendChild(createOpt);
+        if (prevValue && Array.from(sel.options).some((o) => o.value === prevValue)) {
+          sel.value = prevValue;
+        }
+      } catch (_err) {
+        // Keep fallback options if /apps is temporarily unavailable
+      } finally {
+        updateAppSelectorUI();
+      }
+    }
+
+    document.getElementById("brd-app-select").addEventListener("change", () => {
+      sampleOffset = 0;
+      updateAppSelectorUI();
+    });
+    document.getElementById("brd-new-app-name").addEventListener("input", updateAppSelectorUI);
 
     async function loadNextDynamicBrd() {
       const btn = document.getElementById("load-sample-btn");
       const repo = TARGET_REPO;
+      const { appMode, appName } = getSelectedAppConfig();
       btn.disabled = true;
       const origLabel = btn.textContent;
       btn.textContent = "Generating...";
       try {
-        const res = await fetch(
-          "/next-brd-sample?repository=" + encodeURIComponent(repo) + "&offset=" + encodeURIComponent(sampleOffset)
-        );
+        const params = new URLSearchParams({
+          repository: repo,
+          offset: String(sampleOffset),
+          app_mode: appMode,
+        });
+        if (appName) params.set("app_name", appName);
+        const res = await fetch("/next-brd-sample?" + params.toString());
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         document.getElementById("brd-markdown").value = data.markdown_body || "";
-        document.getElementById("brd-doc-id").value = data.doc_id || "BRD-WEBAPP-NEXT";
+        document.getElementById("brd-doc-id").value = data.doc_id || "BRD-APP-NEXT";
         document.getElementById("brd-rev-id").value = data.doc_revision_id || "v1";
+        if (appMode === "create" && data.app_name) {
+          document.getElementById("brd-new-app-name").value = data.app_name;
+          updateAppSelectorUI();
+        }
         document.getElementById("brd-gate1-confirm").checked = false;
         sampleOffset += 1;
         setBanner(
-          "Generated incremental BRD " + data.req_id + ": " + data.title + " (click again to cycle ideas, or check Gate 1 to submit).",
+          "Generated " + (appMode === "create" ? "new app" : "incremental") + " BRD for /" +
+            (data.app_name || appName || "task-board") + " (" + data.req_id + ": " + data.title + ").",
           "ok"
         );
       } catch (err) {
@@ -1974,8 +2074,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const listRoot = document.getElementById("brd-issues-list");
       const rawBox = document.getElementById("brd-raw-output");
 
+      const { appMode, appName } = getSelectedAppConfig();
+
+      if (appMode === "create" && !appName) {
+        setBanner("Please enter a new app name slug (e.g., expense-tracker) before submitting.", "error");
+        return;
+      }
       if (!markdown.trim()) {
-        setBanner("Please upload a BRD file, paste Markdown, or click 'Load Sample BRD' first.", "error");
+        setBanner("Please upload a BRD file, paste Markdown, or click 'Generate Next Feature BRD' first.", "error");
         return;
       }
       if (!approved) {
@@ -1983,7 +2089,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         return;
       }
 
-      summary.textContent = dryRun ? "Validating BRD blocks..." : "Converting approved BRD into Secure Source Manager issues...";
+      summary.textContent = dryRun
+        ? "Validating BRD blocks for /" + appName + "..."
+        : "Converting approved BRD for /" + appName + " into Secure Source Manager issues...";
       listRoot.replaceChildren();
       rawBox.hidden = true;
 
@@ -1997,6 +2105,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             approver_email: approver,
             approval_confirmed: approved,
             markdown_body: markdown,
+            app_name: appName,
+            app_mode: appMode,
             dry_run: dryRun,
           }),
         });
@@ -2027,8 +2137,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           row.append(label, btn);
           listRoot.appendChild(row);
         }
-        setBanner("BRD converted to SSM issues! Ready for Human Gate 2 dispatch.", "ok");
+        setBanner("BRD converted to SSM issues for /" + appName + "! Ready for Human Gate 2 dispatch.", "ok");
         sampleOffset = 0;
+        loadAppsDropdown();
         loadDashboard();
       } catch (err) {
         summary.textContent = "Conversion failed: " + err.message;
@@ -2062,6 +2173,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     document.getElementById("brd-dryrun-btn").addEventListener("click", () => submitBrd(true));
     document.getElementById("brd-submit-btn").addEventListener("click", () => submitBrd(false));
+    loadAppsDropdown();
     loadDashboard();
   </script>
 </body>

@@ -982,6 +982,8 @@ def convert_brd_to_ssm_issues(
     doc_revision_id: str = "v1",
     approval_confirmed: bool = False,
     dry_run: bool = False,
+    app_name: str | None = None,
+    app_mode: str = "update",
 ) -> dict[str, Any]:
     """Call Cloud Run `brd-converter` (`/convert`) to idempotently upsert `REQ-NNN` SSM issues.
 
@@ -995,6 +997,8 @@ def convert_brd_to_ssm_issues(
         doc_revision_id: Revision tag (e.g. 'v1', 'v2').
         approval_confirmed: Must be True only after explicit user confirmation (Human Gate 1).
         dry_run: When True, previews SHA-256 hashes & actions without writing to SSM.
+        app_name: Optional kebab-case app slug served at `https://zy-af-app-staging.cloud.run/<app_name>`.
+        app_mode: Either `'update'` (modify existing app) or `'create'` (scaffold a new app).
     """
     if not approval_confirmed:
         return {
@@ -1007,6 +1011,8 @@ def convert_brd_to_ssm_issues(
         return {"error": "doc_id must be non-empty."}
     if not approver_email or "@" not in approver_email:
         return {"error": "approver_email must be a valid email address."}
+    if app_mode not in {"create", "update"}:
+        return {"error": "app_mode must be 'create' or 'update'."}
     if not REQ_BLOCK_PATTERN.search(markdown_body or ""):
         return {
             "error": (
@@ -1019,19 +1025,24 @@ def convert_brd_to_ssm_issues(
     import google.oauth2.id_token
     import requests
 
+    payload: dict[str, Any] = {
+        "doc_id": doc_id.strip(),
+        "doc_revision_id": (doc_revision_id or "v1").strip(),
+        "approval_state": "APPROVED",
+        "approver_email": approver_email.strip(),
+        "markdown_body": markdown_body,
+        "app_mode": app_mode,
+        "dry_run": bool(dry_run),
+    }
+    if app_name and app_name.strip():
+        payload["app_name"] = app_name.strip().lower()
+
     auth_req = google.auth.transport.requests.Request()
     id_token = google.oauth2.id_token.fetch_id_token(auth_req, BRD_CONVERTER_URL)
     resp = requests.post(
         f"{BRD_CONVERTER_URL}/convert",
         headers={"Authorization": f"Bearer {id_token}", "Content-Type": "application/json"},
-        json={
-            "doc_id": doc_id.strip(),
-            "doc_revision_id": (doc_revision_id or "v1").strip(),
-            "approval_state": "APPROVED",
-            "approver_email": approver_email.strip(),
-            "markdown_body": markdown_body,
-            "dry_run": bool(dry_run),
-        },
+        json=payload,
         timeout=30,
     )
     if resp.status_code >= 300:
@@ -1045,6 +1056,8 @@ def convert_brd_to_ssm_issues(
 def convert_gdoc_brd_to_ssm_issues(
     doc_id_or_url: str,
     dry_run: bool = False,
+    app_name: str | None = None,
+    app_mode: str = "update",
 ) -> dict[str, Any]:
     """Call Cloud Run `brd-converter` (`/convert-gdoc`) to verify native Google Docs Approvals & upsert SSM issues.
 
@@ -1054,21 +1067,29 @@ def convert_gdoc_brd_to_ssm_issues(
     Args:
         doc_id_or_url: Google Docs URL (`https://docs.google.com/document/d/<ID>/edit`) or bare Doc ID.
         dry_run: When True, verifies native approval and previews upserts without writing to SSM.
+        app_name: Optional kebab-case app slug served at `https://zy-af-app-staging.cloud.run/<app_name>`.
+        app_mode: Either `'update'` (modify existing app) or `'create'` (scaffold a new app).
     """
     doc_id = extract_gdoc_id(doc_id_or_url)
     if not doc_id:
         return {"error": f"Invalid Google Doc ID or URL: '{doc_id_or_url}'"}
+    if app_mode not in {"create", "update"}:
+        return {"error": "app_mode must be 'create' or 'update'."}
 
     import google.auth.transport.requests
     import google.oauth2.id_token
     import requests
+
+    payload: dict[str, Any] = {"doc_id": doc_id, "app_mode": app_mode, "dry_run": bool(dry_run)}
+    if app_name and app_name.strip():
+        payload["app_name"] = app_name.strip().lower()
 
     auth_req = google.auth.transport.requests.Request()
     id_token = google.oauth2.id_token.fetch_id_token(auth_req, BRD_CONVERTER_URL)
     resp = requests.post(
         f"{BRD_CONVERTER_URL}/convert-gdoc",
         headers={"Authorization": f"Bearer {id_token}", "Content-Type": "application/json"},
-        json={"doc_id": doc_id, "dry_run": bool(dry_run)},
+        json=payload,
         timeout=30,
     )
     if resp.status_code >= 300:

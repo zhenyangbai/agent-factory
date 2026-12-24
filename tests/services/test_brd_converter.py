@@ -334,3 +334,71 @@ def test_pagination_finds_existing_issues_across_pages(
         "skipped_unchanged",
         "skipped_unchanged",
     ]
+
+
+def test_multi_app_scoping_prevents_req_id_collisions(
+    ssm_env: tuple[TestClient, FakeSSMServer],
+):
+    client, fake = ssm_env
+    r1 = client.post(
+        "/convert",
+        json={
+            "doc_id": "brd-task-board-001",
+            "doc_revision_id": "v1",
+            "approval_state": "APPROVED",
+            "approver_email": "pm@example.com",
+            "app_name": "task-board",
+            "app_mode": "update",
+            "markdown_body": "## REQ-001: Priority badges\nShow task priority.",
+        },
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["app_name"] == "task-board"
+    assert d1["staging_url"] == "https://zy-af-app-staging.cloud.run/task-board"
+    assert d1["git_snapshot"]["path"] == "docs/brd/task-board/brd-task-board-001.md"
+    assert d1["results"][0]["action"] == "created"
+
+    # A brand new app can also use REQ-001 without colliding with task-board's REQ-001
+    r2 = client.post(
+        "/convert",
+        json={
+            "doc_id": "brd-expense-tracker-001",
+            "doc_revision_id": "v1",
+            "approval_state": "APPROVED",
+            "approver_email": "pm@example.com",
+            "app_name": "expense-tracker",
+            "app_mode": "create",
+            "markdown_body": "## REQ-001: Create Expense Tracker\nTrack team expenses.",
+        },
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["app_name"] == "expense-tracker"
+    assert d2["app_mode"] == "create"
+    assert d2["results"][0]["action"] == "created"
+    assert len(fake.issues) == 2
+
+    expense_issue = fake.issues[d2["results"][0]["issue"]]
+    assert expense_issue["title"] == "[expense-tracker] REQ-001: Create Expense Tracker"
+    assert "https://zy-af-app-staging.cloud.run/expense-tracker" in expense_issue["body"]
+    assert "app=expense-tracker;mode=create" in expense_issue["body"]
+
+
+def test_multi_app_rejects_invalid_or_reserved_slugs(
+    ssm_env: tuple[TestClient, FakeSSMServer],
+):
+    client, _ = ssm_env
+    for bad_slug in ("api", "healthz", "My App!", "-bad", "bad-", "a--b"):
+        resp = client.post(
+            "/convert",
+            json={
+                "doc_id": "brd-bad",
+                "doc_revision_id": "v1",
+                "approval_state": "APPROVED",
+                "approver_email": "pm@example.com",
+                "app_name": bad_slug,
+                "markdown_body": "## REQ-001: Test\nBody.",
+            },
+        )
+        assert resp.status_code == 400, f"Expected 400 for {bad_slug!r}, got {resp.status_code}"
