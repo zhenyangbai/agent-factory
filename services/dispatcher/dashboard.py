@@ -504,14 +504,143 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 2px 8px;
+      padding: 3px 9px;
       border-radius: 999px;
+      font-family: inherit;
       font-size: 0.73rem;
       font-weight: 600;
       border: 1px solid var(--border);
       background: var(--pill-bg);
       color: var(--text);
       white-space: nowrap;
+      cursor: pointer;
+      transition: transform 0.1s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+    }
+    .agent-step:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+    .agent-step.step-selected {
+      box-shadow: 0 0 0 2px var(--blue);
+      border-color: var(--blue);
+    }
+    .atif-inspector {
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1.5px solid var(--blue-border);
+      background: #f8fafc;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.06);
+    }
+    .atif-inspector-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .atif-inspector-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .atif-inspector-meta {
+      font-size: 0.72rem;
+      font-weight: 500;
+      color: var(--subtle);
+    }
+    .atif-close-btn {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      cursor: pointer;
+    }
+    .atif-close-btn:hover { background: #f1f5f9; color: var(--text); }
+    .atif-steps-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 320px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .atif-step-card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 0.74rem;
+    }
+    .atif-action-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .atif-tool-name {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-weight: 700;
+      color: var(--blue);
+      font-size: 0.73rem;
+    }
+    .atif-pill {
+      font-size: 0.65rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .atif-pill.ok { background: #dcfce7; color: #166534; }
+    .atif-pill.error { background: #fee2e2; color: #991b1b; }
+    .atif-pill.incomplete { background: #fef3c7; color: #92400e; }
+    .atif-time {
+      margin-left: auto;
+      font-size: 0.68rem;
+      color: var(--subtle);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .atif-msg {
+      margin-top: 4px;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.45;
+    }
+    .atif-io-details {
+      margin-top: 5px;
+    }
+    .atif-io-details summary {
+      cursor: pointer;
+      font-size: 0.7rem;
+      color: var(--muted);
+      font-weight: 600;
+      user-select: none;
+    }
+    .atif-code {
+      margin: 4px 0 0;
+      padding: 6px 8px;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.68rem;
+      max-height: 180px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .atif-empty {
+      font-size: 0.74rem;
+      color: var(--subtle);
+      padding: 6px 2px;
     }
     .step-dot { width: 6px; height: 6px; border-radius: 999px; display: inline-block; }
     .a-router { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
@@ -1274,8 +1403,199 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       "hydrogen_tester",
     ];
 
+    const selectedStageByLease = new Map();
+    const atifCache = new Map();
     let lastLeasesSig = "";
     let pollTimerId = null;
+
+    function fmtStepDuration(startIso, endIso) {
+      if (!startIso || !endIso) return "";
+      const ms = new Date(endIso).getTime() - new Date(startIso).getTime();
+      if (!Number.isFinite(ms) || ms < 0) return "";
+      return ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(1) + "s";
+    }
+
+    function fmtAtifVal(val) {
+      if (val && typeof val === "object" && val.blob_ref) {
+        return (val.preview || "") + "\\n\\n[Truncated at 16 KiB — SHA-256 blob: " + val.blob_ref.sha256 + " (" + val.blob_ref.bytes + " bytes)]";
+      }
+      try {
+        return JSON.stringify(val, null, 2);
+      } catch (_) {
+        return String(val);
+      }
+    }
+
+    async function fetchAtifTrajectory(runId) {
+      if (atifCache.has(runId)) return atifCache.get(runId);
+      const res = await fetch("/leases/" + encodeURIComponent(runId) + "/trajectory");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const doc = await res.json();
+      atifCache.set(runId, doc);
+      return doc;
+    }
+
+    async function renderAtifStepInspector(panel, item, leaseId, flowEl) {
+      panel.replaceChildren();
+      const agent = selectedStageByLease.get(leaseId);
+      if (!agent) {
+        panel.hidden = true;
+        return;
+      }
+      panel.hidden = false;
+      const meta = AGENT_META[agent] || { label: agent, cls: "a-router", desc: "" };
+
+      const head = document.createElement("div");
+      head.className = "atif-inspector-head";
+      const title = document.createElement("div");
+      title.className = "atif-inspector-title";
+      title.appendChild(document.createTextNode(meta.label));
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "atif-inspector-meta";
+      metaSpan.textContent = meta.desc || agent;
+      title.appendChild(metaSpan);
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "atif-close-btn";
+      closeBtn.textContent = "Close ×";
+      closeBtn.addEventListener("click", () => {
+        selectedStageByLease.delete(leaseId);
+        flowEl.querySelectorAll(".agent-step.step-selected").forEach((n) => n.classList.remove("step-selected"));
+        panel.replaceChildren();
+        panel.hidden = true;
+      });
+      head.append(title, closeBtn);
+      panel.appendChild(head);
+
+      const body = document.createElement("div");
+      body.className = "atif-steps-list";
+      panel.appendChild(body);
+
+      if (!item.run_id || !item.trajectory_uri) {
+        const empty = document.createElement("div");
+        empty.className = "atif-empty";
+        empty.textContent = item.status === "IN_PROGRESS"
+          ? "Run is currently in progress — ATIF v2.0 trajectory will be available once the run completes."
+          : "No ATIF v2.0 trajectory was persisted for this historical run.";
+        body.appendChild(empty);
+        return;
+      }
+
+      const loading = document.createElement("div");
+      loading.className = "atif-empty";
+      loading.textContent = "Loading ATIF v2.0 steps for " + meta.label + "...";
+      body.appendChild(loading);
+
+      try {
+        const doc = await fetchAtifTrajectory(item.run_id);
+        if (selectedStageByLease.get(leaseId) !== agent) return;
+        body.replaceChildren();
+
+        let steps = [];
+        if (agent === "agent_factory_orchestrator") {
+          steps = (doc.steps || []).filter((s) => s.source !== "user");
+        } else {
+          const sub = (doc.subagent_trajectories || []).find((t) => (t.agent || {}).name === agent);
+          steps = sub ? (sub.steps || []) : [];
+        }
+
+        if (!steps.length) {
+          const empty = document.createElement("div");
+          empty.className = "atif-empty";
+          empty.textContent = "No tool actions or messages recorded for " + meta.label + " in this trajectory.";
+          body.appendChild(empty);
+          return;
+        }
+
+        metaSpan.textContent = steps.length + " ATIF step(s)" + (meta.desc ? " · " + meta.desc : "");
+
+        for (const step of steps) {
+          const card = document.createElement("div");
+          card.className = "atif-step-card";
+
+          if (step.action) {
+            const act = step.action;
+            const row = document.createElement("div");
+            row.className = "atif-action-head";
+
+            const tool = document.createElement("span");
+            tool.className = "atif-tool-name";
+            tool.textContent = act.name || "tool";
+
+            const pill = document.createElement("span");
+            const stCls = act.status === "error" ? "error" : act.status === "incomplete" ? "incomplete" : "ok";
+            pill.className = "atif-pill " + stCls;
+            pill.textContent = act.status || "ok";
+
+            const dur = fmtStepDuration(act.started_at, act.ended_at);
+            const ts = document.createElement("span");
+            ts.className = "atif-time";
+            ts.textContent = (dur ? dur + " · " : "") + (step.timestamp ? new Date(step.timestamp).toLocaleTimeString() : "");
+
+            row.append(tool, pill, ts);
+            card.appendChild(row);
+
+            const details = document.createElement("details");
+            details.className = "atif-io-details";
+            if (act.status === "error") details.open = true;
+            const sum = document.createElement("summary");
+            sum.textContent = "Arguments & Output";
+            details.appendChild(sum);
+
+            const pre = document.createElement("pre");
+            pre.className = "atif-code";
+            pre.textContent = "ARGS:\\n" + fmtAtifVal(act.arguments) + "\\n\\nOUTPUT:\\n" + fmtAtifVal(act.output);
+            details.appendChild(pre);
+            card.appendChild(details);
+          } else if (step.message) {
+            const row = document.createElement("div");
+            row.className = "atif-action-head";
+            const label = document.createElement("span");
+            label.style.fontWeight = "700";
+            label.style.color = "var(--muted)";
+            label.textContent = "Message";
+            const ts = document.createElement("span");
+            ts.className = "atif-time";
+            ts.textContent = step.timestamp ? new Date(step.timestamp).toLocaleTimeString() : "";
+            row.append(label, ts);
+            card.appendChild(row);
+
+            const text = String(step.message);
+            if (text.length > 360) {
+              const preview = document.createElement("div");
+              preview.className = "atif-msg";
+              preview.textContent = text.slice(0, 360) + "…";
+              card.appendChild(preview);
+
+              const details = document.createElement("details");
+              details.className = "atif-io-details";
+              const sum = document.createElement("summary");
+              sum.textContent = "Show full message (" + text.length + " chars)";
+              details.appendChild(sum);
+              const full = document.createElement("div");
+              full.className = "atif-msg";
+              full.textContent = text;
+              details.appendChild(full);
+              card.appendChild(details);
+            } else {
+              const msg = document.createElement("div");
+              msg.className = "atif-msg";
+              msg.textContent = text;
+              card.appendChild(msg);
+            }
+          }
+
+          body.appendChild(card);
+        }
+      } catch (err) {
+        body.replaceChildren();
+        const errDiv = document.createElement("div");
+        errDiv.className = "atif-empty";
+        errDiv.textContent = "Could not load ATIF trajectory (" + err.message + ").";
+        body.appendChild(errDiv);
+      }
+    }
 
     function buildWorkflowStages(item) {
       const st = item.status || "UNKNOWN";
@@ -1414,12 +1734,16 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         trigDiv.textContent = "via " + (item.trigger || "unknown");
         tdStatus.append(stBadge, trigDiv);
 
-        // Col 4: Pipeline Stages & ATIF v2.0 Trajectory Link (deep traces live in `agents-cli ui` / `harbor view`)
+        // Col 4: Clickable Pipeline Stages (backed by ATIF v2.0 JSON)
         const tdFlow = document.createElement("td");
         const stages = buildWorkflowStages(item);
         if (stages.length) {
           const flow = document.createElement("div");
           flow.className = "agent-flow";
+          const inspector = document.createElement("div");
+          inspector.className = "atif-inspector";
+          inspector.hidden = true;
+
           stages.forEach((stage, idx) => {
             if (idx > 0) {
               const arrow = document.createElement("span");
@@ -1428,15 +1752,34 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               flow.appendChild(arrow);
             }
             const meta = AGENT_META[stage.agent] || { label: stage.agent, cls: "a-router" };
-            const chip = document.createElement("span");
-            chip.className = "agent-step " + meta.cls;
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "agent-step " + meta.cls + (selectedStageByLease.get(leaseId) === stage.agent ? " step-selected" : "");
+            chip.dataset.stageAgent = stage.agent;
+            chip.title = "Click to inspect " + meta.label + " ATIF v2.0 steps";
             const dot = document.createElement("span");
             dot.className = "step-dot";
             const suffix = stage.state === "running" ? " ●" : stage.state === "done" ? " ✓" : stage.state === "failed" ? " !" : "";
             chip.append(dot, document.createTextNode(meta.label + suffix));
+            chip.addEventListener("click", () => {
+              const cur = selectedStageByLease.get(leaseId);
+              if (cur === stage.agent) {
+                selectedStageByLease.delete(leaseId);
+              } else {
+                selectedStageByLease.set(leaseId, stage.agent);
+              }
+              flow.querySelectorAll(".agent-step").forEach((b) => {
+                b.classList.toggle("step-selected", b.dataset.stageAgent === selectedStageByLease.get(leaseId));
+              });
+              renderAtifStepInspector(inspector, item, leaseId, flow);
+            });
             flow.appendChild(chip);
           });
           tdFlow.appendChild(flow);
+          if (selectedStageByLease.has(leaseId)) {
+            renderAtifStepInspector(inspector, item, leaseId, flow);
+          }
+          tdFlow.appendChild(inspector);
         }
 
         if (st === "IN_PROGRESS") {
