@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "agent-factory-ssm": {
+      "transport": "streamable-http",
+      "url": "https://ssm-mcp-2og4mixpkq-uc.a.run.app/mcp",
+      "auth": {
+        "type": "google-oidc",
+        "audience": "https://ssm-mcp-2og4mixpkq-uc.a.run.app"
+      }
+    }
+  }
+}

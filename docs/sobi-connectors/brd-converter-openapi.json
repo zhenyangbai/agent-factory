@@ -1,0 +1,84 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Agent Factory BRD Converter",
+    "version": "0.2.0",
+    "description": "Converts an approved Business Requirements Document (BRD) into Secure Source Manager REQ-NNN issues in zy-af-source-ci/us-central1/app."
+  },
+  "servers": [
+    {
+      "url": "https://brd-converter-2og4mixpkq-uc.a.run.app",
+      "description": "Live Agent Factory BRD Converter (zy-af-factory-prod)"
+    }
+  ],
+  "paths": {
+    "/convert": {
+      "post": {
+        "operationId": "convert_brd_markdown",
+        "summary": "Convert approved BRD Markdown into SSM issues",
+        "description": "Enforces approval_state == APPROVED, parses `## REQ-NNN: <title>` blocks, and idempotently creates Secure Source Manager issues.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Issues created or skipped idempotently"
+          }
+        }
+      }
+    },
+    "/convert-gdoc": {
+      "post": {
+        "operationId": "convert_approved_google_doc",
+        "summary": "Verify Google Docs native Approval and convert to SSM issues",
+        "description": "Verifies native Google Docs Approvals via Drive v3 API, exports Markdown, and upserts SSM issues. Share the Google Doc read-only with brd-converter@zy-af-factory-prod.iam.gserviceaccount.com.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertGDocRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Issues created or skipped idempotently"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ConvertRequest": {
+        "type": "object",
+        "required": ["doc_id", "approval_state", "approver_email", "markdown_body"],
+        "properties": {
+          "doc_id": { "type": "string", "minLength": 1 },
+          "doc_revision_id": { "type": "string", "default": "v1" },
+          "approval_state": { "type": "string", "enum": ["APPROVED"] },
+          "approver_email": { "type": "string", "minLength": 3 },
+          "markdown_body": { "type": "string", "minLength": 1 },
+          "dry_run": { "type": "boolean", "default": false }
+        }
+      },
+      "ConvertGDocRequest": {
+        "type": "object",
+        "required": ["doc_id"],
+        "properties": {
+          "doc_id": { "type": "string", "minLength": 5 },
+          "dry_run": { "type": "boolean", "default": false }
+        }
+      }
+    }
+  }
+}
