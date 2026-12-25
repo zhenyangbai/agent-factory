@@ -870,7 +870,7 @@ def _extract_issue_app_name(issue: dict[str, Any]) -> str:
                 if k.strip() == "app" and v.strip():
                     return v.strip().lower()
     title = str(issue.get("title") or "")
-    t_match = re.match(r"^\[([a-z][a-z0-9-]{1,30})\]\s+", title)
+    t_match = re.match(r"^\[([a-z][a-z0-9-]{1,30})\]\s+REQ-\d{3,}\b", title, re.IGNORECASE)
     if t_match:
         return t_match.group(1).lower()
     return DEFAULT_APP_NAME

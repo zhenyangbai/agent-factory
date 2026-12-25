@@ -61,10 +61,15 @@ def test_discover_apps_merges_live_and_ssm_issues():
             "title": "REQ-002: Legacy issue without app tag",
             "body": "Legacy body",
         },
+        {
+            "title": "[platform] Multi-app subpath routing (/task-board, App Directory /, and /api/apps)",
+            "body": "Infra tracking issue, not a user app.",
+        },
     ]
     apps = dispatcher.discover_apps(live_apps=live, ssm_issues=issues)
     slugs = [a["slug"] for a in apps]
     assert slugs == ["task-board", "expense-tracker", "meeting-notes"]
+    assert "platform" not in slugs
     assert apps[1]["staging_url"] == "https://zy-af-app-staging.cloud.run/expense-tracker"
     assert apps[2]["prod_url"] == "https://zy-af-app-prod.cloud.run/meeting-notes"
 
